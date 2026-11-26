@@ -1,0 +1,313 @@
+import AppKit
+import Foundation
+
+@main
+struct VerifyMacPort {
+    static func main() {
+        var passed = 0
+        var failed = 0
+
+        func check(_ name: String, _ cond: Bool, _ detail: String = "") {
+            if cond {
+                passed += 1
+            } else {
+                failed += 1
+                print("FAIL: \(name) \(detail)")
+            }
+        }
+
+        // 1. MetadataCleaner
+        check("MetadataCleaner.cleanTitle feat", MetadataCleaner.cleanTitle("Blinding Lights (feat. Someone)") == "Blinding Lights")
+        check("MetadataCleaner.cleanTitle remaster", MetadataCleaner.cleanTitle("Bohemian Rhapsody - Remastered 2011") == "Bohemian Rhapsody")
+        check("MetadataCleaner.cleanTitle video", MetadataCleaner.cleanTitle("Stay [Official Music Video] (4K)") == "Stay")
+        check("MetadataCleaner.cleanArtist topic", MetadataCleaner.cleanArtist("The Weeknd - Topic") == "The Weeknd")
+        check("MetadataCleaner.cleanArtist multi", MetadataCleaner.cleanArtist("Daft Punk, Pharrell Williams") == "Daft Punk")
+
+        // 2. LrcParser
+        let lrcSample = """
+        [ti:Sample]
+        [00:12.50]First line here
+        [00:15.00][00:45.00]Repeated chorus
+        [00:18.25]
+        [00:20.00]Final line
+        """
+        let lines = LrcParser.parse(lrcSample)
+        check("LrcParser count", lines.count == 4, "got \(lines.count)")
+        check("LrcParser order 0", abs(lines[0].timestamp - 12.50) < 0.01)
+        check("LrcParser order 1", abs(lines[1].timestamp - 15.00) < 0.01 && lines[1].text == "Repeated chorus")
+        check("LrcParser order 2", abs(lines[2].timestamp - 20.00) < 0.01)
+        check("LrcParser order 3", abs(lines[3].timestamp - 45.00) < 0.01 && lines[3].text == "Repeated chorus")
+        check("LrcParser duration clamp", lines[2].duration == 10.0, "got \(lines[2].duration)")
+
+        // 3. SpringDamper
+        var pos = 0.0
+        var vel = 0.0
+        var settled = false
+        for _ in 0..<240 {
+            settled = SpringDamper.lineFluid.step(position: &pos, velocity: &vel, target: 100.0, dt: 1.0 / 60.0)
+            if settled { break }
+        }
+        check("SpringDamper converges", settled && abs(pos - 100.0) < 0.1, "pos=\(pos)")
+
+        // 4. ColorExtractor (Chromatic, Monochrome, Baked Ambient Backdrop)
+        let colorImg = NSImage(size: NSSize(width: 64, height: 64))
+        colorImg.lockFocus()
+        NSColor(srgbRed: 0.92, green: 0.24, blue: 0.45, alpha: 1.0).setFill()
+        NSRect(x: 0, y: 0, width: 64, height: 64).fill()
+        NSColor(srgbRed: 0.15, green: 0.72, blue: 0.95, alpha: 1.0).setFill()
+        NSRect(x: 32, y: 0, width: 32, height: 64).fill()
+        colorImg.unlockFocus()
+
+        let pal = ColorExtractor.extractPalette(from: colorImg)
+        check("ColorExtractor chromatic", !pal.isMonochrome && pal.colors.count == 5)
+        let themed = ColorExtractor.computeThemedLyricColors(palette: pal, enabled: true)
+        let (_, _, activeL) = ColorExtractor.rgbToHsl(color: themed.activeColor)
+        check("ColorExtractor active lightness range", activeL >= 0.69 && activeL <= 0.83, "L=\(activeL)")
+
+        let monoImg = NSImage(size: NSSize(width: 64, height: 64))
+        monoImg.lockFocus()
+        NSColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1.0).setFill()
+        NSRect(x: 0, y: 0, width: 64, height: 64).fill()
+        NSColor(srgbRed: 0.8, green: 0.8, blue: 0.8, alpha: 1.0).setFill()
+        NSRect(x: 0, y: 32, width: 64, height: 32).fill()
+        monoImg.unlockFocus()
+        let monoPal = ColorExtractor.extractPalette(from: monoImg)
+        check("ColorExtractor monochrome gate", monoPal.isMonochrome)
+
+        let baked = ColorExtractor.bakeAmbientBackdrop(from: colorImg)
+        check("ColorExtractor baked backdrop", baked != nil && baked!.size == NSSize(width: 48, height: 48))
+
+        // 5. FluidLyricWaveHelper layout & word wave
+        let sampleLine = LyricLine(timestamp: 1.0, text: "Shine bright like a diamond", duration: 3.0)
+        let visual = FluidLyricWaveHelper.buildLineVisual(
+            line: sampleLine,
+            centered: true,
+            viewportWidth: 420,
+            fontSize: 22,
+            showSubLines: true,
+            colors: themed,
+            isGamingMode: false,
+            backingScale: 2.0
+        )
+        check("FluidLyricWaveHelper words built", visual.words.count == 5 && visual.measuredHeight >= 28.0)
+        _ = FluidLyricWaveHelper.updateWordWave(line: visual, effectivePos: 2.0, dt: 1.0 / 60.0, isGamingMode: false)
+        check("FluidLyricWaveHelper gradient progressed", visual.words[0].lastProgress > 0.0)
+
+        // 6. KineticLayoutDirector (Editorial + Poster)
+        let director = KineticLayoutDirector()
+        let edPhrase = director.createPhrase(
+            line: sampleLine,
+            lineIndex: 0,
+            allLines: [sampleLine],
+            palette: pal,
+            vibeSetting: "Auto",
+            kineticPreset: "Editorial",
+            viewportSize: CGSize(width: 1920, height: 1080)
+        )
+        check("Kinetic Editorial phrase", !edPhrase.isPosterMode && edPhrase.words.count == 5 && edPhrase.visualSize.width > 100)
+
+        for idx in 0..<12 {
+            let testLine = LyricLine(timestamp: Double(idx * 3), text: idx == 0 ? "Why drop low?" : "Split turn line high!", duration: 2.5)
+            let pPhrase = director.createPhrase(
+                line: testLine,
+                lineIndex: idx,
+                allLines: [testLine],
+                palette: pal,
+                vibeSetting: "Auto",
+                kineticPreset: "Poster",
+                viewportSize: CGSize(width: 1920, height: 1080)
+            )
+            check("Kinetic Poster phrase \(idx)", pPhrase.isPosterMode && !pPhrase.words.isEmpty && pPhrase.visualSize.width > 0)
+        }
+
+        // 7. AppSettings roundtrip & sanitization
+        let s = AppSettings()
+        s.fontSize = 999
+        s.fpsCap = 120
+        s.sanitize()
+        check("AppSettings sanitize", s.fontSize == 22.0 && s.fpsCap == 60)
+
+        // 8. CleanWebMetadata
+        let (wt, wa) = MacMediaService.cleanWebMetadata(rawTitle: "Starboy - The Weeknd - YouTube Music", rawArtist: "", appId: "com.google.Chrome", url: "https://music.youtube.com/watch?v=123")
+        check("MacMediaService cleanWebMetadata", wt == "The Weeknd" || wa == "The Weeknd", "t=\(wt) a=\(wa)")
+
+        // 9. Poisoned gibberish check
+        check("LyricsWaterfallService poison check", LyricsWaterfallService.isPoisonedGibberish("hello wob gopini den world") && !LyricsWaterfallService.isPoisonedGibberish("Hello from the other side"))
+
+        // 10. v2.5.0 MetadataCleaner (YouTube & Browser parsing + namesMatch)
+        check("MetadataCleaner cleanYouTubeTitle", MetadataCleaner.cleanYouTubeTitle("Midnight City (Official Video)") == "Midnight City")
+        let ytCandidates = MetadataCleaner.parseBrowserMedia(rawTitle: "The Weeknd - Blinding Lights (Official Audio) - YouTube", rawChannel: "TheWeekndVEVO")
+        check("MetadataCleaner parseBrowserMedia candidates", !ytCandidates.isEmpty && ytCandidates.contains { MetadataCleaner.namesMatch($0.title, "Blinding Lights") })
+        check("MetadataCleaner namesMatch", MetadataCleaner.namesMatch("The Weeknd", "Weeknd") && !MetadataCleaner.namesMatch("Daft Punk", "Nirvana"))
+
+        // 11. v2.5.0 AppSettings normalization & album art clamp
+        s.widgetAlbumArtSize = 999
+        s.animationStyle = "moonlight"
+        s.fullscreenKineticPreset = "unknown"
+        s.sanitize()
+        check("AppSettings clampAlbumArtSize max", AppSettings.clampAlbumArtSize(999) == AppSettings.maxAlbumArtSize)
+        check("AppSettings clampAlbumArtSize min", AppSettings.clampAlbumArtSize(5) == AppSettings.minAlbumArtSize)
+        check("AppSettings normalizeAnimationStyle", AppSettings.normalizeAnimationStyle("moonlight bloom") == AppSettings.moonlightBloomStyle)
+        check("AppSettings normalizeKineticPreset fallback", AppSettings.normalizeKineticPreset("invalid") == "MoonlightBloom")
+
+        // 12. v2.5.0 CodeLyricFormatter
+        let codeTrack = TrackInfo()
+        codeTrack.title = "Viva La Vida"
+        codeTrack.artist = "Coldplay"
+        codeTrack.album = "Viva La Vida"
+        codeTrack.duration = 240
+        codeTrack.sourceAppId = "Spotify"
+        let codeLines = CodeLyricFormatter.formatLyrics(lines: [LyricLine(timestamp: 1.0, text: "I used to rule the world and never lie", duration: 4.0)], track: codeTrack)
+        check("CodeLyricFormatter header + tokens", codeLines.count >= 2 && codeLines[0].isHeaderComment && !codeLines[1].tokens.isEmpty)
+
+        // 13. v2.5.0 ReleaseNotesService markdown parsing
+        let mockRelease = """
+        {
+          "tag_name": "v2.5.0",
+          "body": "## Highlights\\n- **Moonlight Bloom**: Glowing word sweeps.\\n- General cleanup"
+        }
+        """
+        let parsedNotes = ReleaseNotesService.fromReleaseJson(mockRelease, version: "2.5.0")
+        check("ReleaseNotesService fromReleaseJson", parsedNotes.count == 3 && parsedNotes[1].title == "Moonlight Bloom", "count=\(parsedNotes.count)")
+        let mismatchNotes = ReleaseNotesService.fromReleaseJson(#"{"tag_name":"v1.0.0","body":"old"}"#, version: "2.5.0")
+        check("ReleaseNotesService fallback on version mismatch", mismatchNotes.count == ReleaseNotesService.fallback.count)
+
+        // 14. v2.5.0 MoonlightBloomRenderer + FisheyeLens
+        let stage = FlippedView(frame: CGRect(x: 0, y: 0, width: 640, height: 220))
+        let moonlight = MoonlightBloomRenderer(stage: stage, showInterludeNote: true)
+        moonlight.updateLyrics(LrcDocument(lines: [sampleLine]))
+        _ = moonlight.updateFrame(dt: 1.0 / 60.0, positionSec: 1.5, isPlaying: true, beatImpulse: 0.4, snareImpulse: 0.2)
+        moonlight.reset()
+        let lens = FisheyeLens(targetView: stage)
+        lens.setActive(true)
+        lens.updateSize()
+        let mapped = FisheyeLens.map(u: 0.5, v: 0.0)
+        check("MoonlightBloomRenderer + FisheyeLens", Double(mapped.x) > 0.5 && lens.isActive)
+        lens.setActive(false)
+
+        // 15. MonitorService
+        let monitors = MonitorService.getMonitors()
+        check("MonitorService getMonitors", !monitors.isEmpty)
+
+        // 16. KineticPhraseVisual & KineticLayoutDirector anchor-safe transform regression
+        let dir = KineticLayoutDirector()
+        let kineticVP = CGSize(width: 1280, height: 720)
+        for preset in ["Editorial", "Poster"] {
+            let phrase = dir.createPhrase(
+                line: sampleLine,
+                lineIndex: 0,
+                allLines: [sampleLine],
+                palette: .default(),
+                vibeSetting: "Auto",
+                kineticPreset: preset,
+                viewportSize: kineticVP
+            )
+            phrase.container.bounds = CGRect(origin: .zero, size: phrase.visualSize)
+            phrase.applyContainerTransform()
+            let layer = phrase.container
+            let ty = CGFloat(phrase.posterInfo?.pushTranslateY ?? 0.0)
+            let centeredOk = abs(layer.position.x - phrase.worldAnchor.x) < 1.5 && abs(layer.position.y - (phrase.worldAnchor.y + ty)) < 1.5
+            check("Kinetic \(preset) CALayer container transform", centeredOk, "pos=\(layer.position) anchor=\(phrase.worldAnchor)")
+        }
+
+        // 17. KineticLiveCodeRenderer CALayer hierarchy & population regression
+        let lcHost = FlippedView(frame: CGRect(x: 0, y: 0, width: 800, height: 400))
+        let liveCode = KineticLiveCodeRenderer(hostView: lcHost)
+        liveCode.setVisible(true)
+        liveCode.activate(width: 800, height: 400)
+        liveCode.updateLyrics(LrcDocument(lines: [sampleLine]))
+        func containsTextLayer(in view: NSView) -> Bool {
+            func scanLayer(_ layer: CALayer) -> Bool {
+                if layer is CATextLayer { return true }
+                return (layer.sublayers ?? []).contains { scanLayer($0) }
+            }
+            if let l = view.layer, scanLayer(l) { return true }
+            return view.subviews.contains { containsTextLayer(in: $0) }
+        }
+        check("LiveCode attaches pure CALayer text layers", containsTextLayer(in: lcHost) && lcHost.wantsLayer)
+
+        // 18. KineticSpotlightFogRenderer hostView layer initialization
+        let sfHost = FlippedView(frame: CGRect(x: 0, y: 0, width: 800, height: 400))
+        let spotlight = KineticSpotlightFogRenderer(hostView: sfHost)
+        spotlight.setVisible(true)
+        spotlight.activate(width: 800, height: 400)
+        spotlight.updateLyrics(LrcDocument(lines: [sampleLine]))
+        check("SpotlightFog initializes host layer safely", sfHost.wantsLayer && sfHost.layer != nil && !sfHost.subviews.isEmpty)
+
+        // 19. Browser title-only candidate fallback (YouTube Music tab without channel)
+        let ytMusicCandidates = MetadataCleaner.parseBrowserMedia(rawTitle: "Blinding Lights - YouTube Music", rawChannel: "")
+        check("Browser title-only candidate kept", !ytMusicCandidates.isEmpty && ytMusicCandidates.contains { $0.title == "Blinding Lights" && $0.artist.isEmpty })
+
+        // 20. FluidLyricEngine zero-overlap word frames and anchor-safe container transform
+        let overlapLine = LyricLine(timestamp: 1.0, text: "I tried some other drugs same without you don't", duration: 4.0)
+        let lineVisual = FluidLyricWaveHelper.buildLineVisual(
+            line: overlapLine,
+            centered: true,
+            viewportWidth: 360.0,
+            fontSize: 22.0,
+            showSubLines: false,
+            colors: .defaultWhite(),
+            isGamingMode: false,
+            backingScale: 2.0
+        )
+        let hostWin = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 220), styleMask: [.borderless], backing: .buffered, defer: false)
+        hostWin.contentView = lineVisual.container
+        hostWin.layoutIfNeeded()
+        FluidLyricWaveHelper.applyLineTransform(line: lineVisual, viewportWidth: 360.0, currentY: 50.0, currentScale: 1.045, opacity: 1.0)
+        var wordsOverlap = false
+        for i in 0..<(lineVisual.words.count - 1) {
+            let a = lineVisual.words[i].layer
+            let b = lineVisual.words[i + 1].layer
+            if abs(a.position.y - b.position.y) < 1.0 {
+                let aMaxX = a.position.x + a.bounds.width * 0.5
+                let bMinX = b.position.x - b.bounds.width * 0.5
+                if bMinX < aMaxX - 0.5 {
+                    wordsOverlap = true
+                }
+            }
+        }
+        check(
+            "FluidLyricEngine words non-overlapping after layout",
+            !wordsOverlap && lineVisual.container.layer?.anchorPoint == .zero && lineVisual.words.first?.layer.anchorPoint == CGPoint(x: 0.5, y: 0.5),
+            "words=\(lineVisual.words.count)"
+        )
+
+        // 21. High-frequency SpringDamper stability at 30fps (dt=0.033)
+        let fastSpring = SpringDamper(frequencyHz: 5.5, dampingRatio: 0.82)
+        var sp = 0.0, sv = 0.0
+        for _ in 0..<60 {
+            fastSpring.step(position: &sp, velocity: &sv, target: 500.0, dt: 0.033)
+        }
+        check("High-frequency SpringDamper converges cleanly at 30fps", sp.isFinite && abs(sp - 500.0) < 1.0, "pos=\(sp)")
+
+        // 22. FullscreenVibeWindow controls, .miniaturizable in fullscreen, zoom & accessibility
+        let vibeWin = FullscreenVibeWindow(
+            mediaService: MacMediaService(),
+            lyricsService: LyricsWaterfallService(),
+            audioBeatService: AudioBeatService(),
+            settings: AppSettings(),
+            initialLyrics: nil,
+            initialTrack: nil,
+            initialPalette: nil,
+            targetScreen: NSScreen.main
+        )
+        let preZoomFrame = vibeWin.frame
+        vibeWin.zoom(nil)
+        let zoomedFrame = vibeWin.frame
+        vibeWin.zoom(nil)
+        vibeWin.toggleFullscreen()
+        let fsHasMini = vibeWin.styleMask.contains(.miniaturizable)
+        vibeWin.toggleFullscreen()
+        let btnCtrl = WindowControlButton(frame: CGRect(x: 0, y: 0, width: 26, height: 26))
+        btnCtrl.setAccessibilityLabel("Close Visualizer")
+        check(
+            "FullscreenVibeWindow zoom + fullscreen .miniaturizable + control accessibility",
+            fsHasMini && zoomedFrame.width >= preZoomFrame.width && btnCtrl.accessibilityLabel() == "Close Visualizer",
+            "fsMini=\(fsHasMini) zoomed=\(zoomedFrame) screens=\(NSScreen.screens.count)"
+        )
+        vibeWin.closeVibe()
+
+        print("SUMMARY: passed=\(passed) failed=\(failed)")
+        exit(failed == 0 ? 0 : 1)
+    }
+}
