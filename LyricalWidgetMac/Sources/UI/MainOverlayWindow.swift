@@ -100,6 +100,7 @@ final class MainOverlayController: NSObject {
     private var shownClockMinute = -1
     private var isOnboardingActive = false
     private var pillLeaving = false
+    private var isResizingWidget = false
     private var layoutSettleWorkItem: DispatchWorkItem?
     private var settingsSaveWorkItem: DispatchWorkItem?
 
@@ -413,8 +414,7 @@ final class MainOverlayController: NSObject {
             self?.handleResizeDelta(dx: dx, dy: dy)
         }
         resizeGrip.onResizeEnded = { [weak self] in
-            self?.layoutSettleWorkItem?.cancel()
-            self?.computeStaticLineLayouts()
+            self?.releaseResizeHold(reflow: true)
             self?.saveCurrentBounds()
         }
         layoutRoot.addSubview(resizeGrip)
@@ -1066,14 +1066,44 @@ final class MainOverlayController: NSObject {
                 saveCurrentBounds()
                 return nil
             }
+            if isResizingWidget {
+                releaseResizeHold(reflow: true)
+                saveCurrentBounds()
+            }
             return event
         default:
             return event
         }
     }
 
+    private func beginResizeHold() {
+        guard !isResizingWidget else { return }
+        isResizingWidget = true
+        lyricsOnlyMoonlight?.holdLayout = true
+        sideMoonlight?.holdLayout = true
+    }
+
+    private func releaseResizeHold(reflow: Bool) {
+        layoutSettleWorkItem?.cancel()
+        layoutSettleWorkItem = nil
+        let wasHeld = isResizingWidget
+            || (lyricsOnlyMoonlight?.holdLayout == true)
+            || (sideMoonlight?.holdLayout == true)
+        isResizingWidget = false
+        lyricsOnlyMoonlight?.holdLayout = false
+        sideMoonlight?.holdLayout = false
+        if reflow && wasHeld && !isClosing {
+            computeStaticLineLayouts()
+            ensureRenderingStarted()
+        }
+    }
+
     private func handleResizeDelta(dx: CGFloat, dy: CGFloat) {
-        guard !isLocked else { return }
+        guard !isLocked else {
+            releaseResizeHold(reflow: false)
+            return
+        }
+        beginResizeHold()
         var fr = panel.frame
         let minW: CGFloat = 320
         let minH: CGFloat = isLocked ? 160 : (currentToolbarHeight + 96)
@@ -1091,7 +1121,7 @@ final class MainOverlayController: NSObject {
         layoutSettleWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, !self.isClosing else { return }
-            self.computeStaticLineLayouts()
+            self.releaseResizeHold(reflow: true)
         }
         layoutSettleWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
@@ -1270,6 +1300,20 @@ final class MainOverlayController: NSObject {
         ) { [weak self] _ in
             guard let self = self, !self.isClosing else { return }
             self.refreshVibeMonitors()
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.releaseResizeHold(reflow: true)
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            self?.releaseResizeHold(reflow: true)
         }
     }
 
@@ -2627,6 +2671,7 @@ final class MainOverlayController: NSObject {
         unlockToolbar.isHidden = locked
         resizeGrip.isHidden = locked
         if locked {
+            releaseResizeHold(reflow: true)
             endPresetNaming()
             hideAllSnapGuides()
             showMediaControls(false)
@@ -2668,6 +2713,7 @@ final class MainOverlayController: NSObject {
     }
 
     func toggleFullscreenVibe() {
+        releaseResizeHold(reflow: true)
         if let vw = vibeWindow {
             vw.closeVibe()
             return
@@ -2897,8 +2943,7 @@ final class MainOverlayController: NSObject {
     func cleanupAndClose() {
         isClosing = true
         stopRenderingLoop()
-        layoutSettleWorkItem?.cancel()
-        layoutSettleWorkItem = nil
+        releaseResizeHold(reflow: false)
         presetDeleteDisarmTimers.values.forEach { $0.invalidate() }
         presetDeleteDisarmTimers.removeAll()
         trackLoadTask?.cancel()
