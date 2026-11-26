@@ -514,6 +514,55 @@ struct VerifyMacPort {
                 && AppVersionInfo.version == "2.5.1"
         )
 
+        // 30. Idle throttling cadence & minute-boundary wake logic
+        let idleStopped = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: false, displayMode: "AlbumAndLyrics", isPlaying: false,
+            isInIdleClockMode: true, anyClockRolling: false, fpsCap: 60, gamingMode: false
+        ) == .stopped
+        let idleRolling = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: false, displayMode: "AlbumAndLyrics", isPlaying: false,
+            isInIdleClockMode: true, anyClockRolling: true, fpsCap: 60, gamingMode: false
+        ) == .active(fps: 60)
+        let noLyricsPlaying = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: false, displayMode: "AlbumAndLyrics", isPlaying: true,
+            isInIdleClockMode: false, anyClockRolling: false, fpsCap: 60, gamingMode: false
+        ) == .progressOnly(hz: 4.0)
+        let albumOnlySynced = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: true, displayMode: "AlbumOnly", isPlaying: true,
+            isInIdleClockMode: false, anyClockRolling: false, fpsCap: 60, gamingMode: false
+        ) == .progressOnly(hz: 4.0)
+        let albumOnlyPaused = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: true, displayMode: "AlbumOnly", isPlaying: false,
+            isInIdleClockMode: false, anyClockRolling: false, fpsCap: 60, gamingMode: false
+        ) == .stopped
+        let activeGaming = MainOverlayController.targetRenderCadence(
+            hasSyncedLyrics: true, displayMode: "LyricsOnly", isPlaying: true,
+            isInIdleClockMode: false, anyClockRolling: false, fpsCap: 60, gamingMode: true
+        ) == .active(fps: 30)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dMid = cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12, minute: 0, second: 45, nanosecond: 500_000_000))!
+        let dEdge = cal.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12, minute: 0, second: 59, nanosecond: 990_000_000))!
+        let delayMid = MainOverlayController.delayUntilNextMinuteBoundary(from: dMid, calendar: cal)
+        let delayEdge = MainOverlayController.delayUntilNextMinuteBoundary(from: dEdge, calendar: cal)
+        check(
+            "Idle throttling cadence (idle stop, minute roll, 4 Hz no-lyrics/AlbumOnly, wake delay)",
+            idleStopped && idleRolling && noLyricsPlaying && albumOnlySynced && albumOnlyPaused && activeGaming
+                && abs(delayMid - 14.53) < 0.05 && delayEdge >= 0.05,
+            "mid=\(delayMid) edge=\(delayEdge)"
+        )
+
+        // 31. Resize hold keeps Moonlight Bloom holdLayout consistent without resetting phrase
+        let genBeforeHold = mbSync.debugPhraseGeneration
+        mbSync.holdLayout = true
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 16.52, isPlaying: true)
+        mbSync.holdLayout = false
+        check(
+            "MoonlightBloomRenderer holdLayout toggles safely without resetting phrase",
+            !mbSync.holdLayout && mbSync.debugPhraseGeneration == genBeforeHold
+        )
+
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)
     }

@@ -1,6 +1,20 @@
 import AppKit
 import QuartzCore
 
+enum WidgetRenderCadence: Equatable {
+    case stopped
+    case progressOnly(hz: Double)
+    case active(fps: Int)
+
+    var timerInterval: TimeInterval? {
+        switch self {
+        case .stopped: return nil
+        case .progressOnly(let hz): return hz > 0 ? (1.0 / hz) : nil
+        case .active(let fps): return fps > 0 ? (1.0 / Double(fps)) : nil
+        }
+    }
+}
+
 final class DraggableOverlayPanel: NSPanel {
     var allowKeyFocus = false
     override var canBecomeKey: Bool { allowKeyFocus }
@@ -92,7 +106,10 @@ final class MainOverlayController: NSObject {
 
     // Render loop state
     private var renderTimer: Timer?
+    private var clockWakeTimer: Timer?
+    private var currentTimerInterval: TimeInterval = 0
     private var lastFrameTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    private var wakeObserver: NSObjectProtocol?
     private var currentActiveIndex = -1
     private var lastRenderEffectivePos: TimeInterval = 0
     private var lastDisplayedCurSec = -1
@@ -1114,6 +1131,7 @@ final class MainOverlayController: NSObject {
         fr.origin.y -= dh // keep top-left pinned!
         panel.setFrame(fr, display: true)
         relayoutAll()
+        ensureRenderingStarted()
         scheduleLayoutRefresh()
     }
 
@@ -1314,6 +1332,25 @@ final class MainOverlayController: NSObject {
             queue: .main
         ) { [weak self] _ in
             self?.releaseResizeHold(reflow: true)
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleSystemWake()
+        }
+    }
+
+    func handleSystemWake() {
+        guard !isClosing else { return }
+        lastFrameTimestamp = ProcessInfo.processInfo.systemUptime
+        guard !isFullscreenActive, !isManuallyHidden else { return }
+        if isInIdleClockMode {
+            updateClockTime(dt: 0.016, forceUpdate: true)
+            restClockUntilNextMinute()
+        } else {
+            ensureRenderingStarted()
         }
     }
 
@@ -1648,22 +1685,114 @@ final class MainOverlayController: NSObject {
         FluidLyricWaveHelper.computeStaticLayout(visuals: sideLyricsVisuals, interludeSlot: sideLyricsInterludeSlot)
     }
 
-    // MARK: - 60 / 30 FPS Render Loop
+    // MARK: - 60 / 30 FPS & Idle Throttled Render Loop
 
-    private func ensureRenderingStarted() {
-        guard !isClosing, renderTimer == nil else { return }
+    static func targetRenderCadence(
+        hasSyncedLyrics: Bool,
+        displayMode: String,
+        isPlaying: Bool,
+        isInIdleClockMode: Bool,
+        anyClockRolling: Bool,
+        fpsCap: Int,
+        gamingMode: Bool
+    ) -> WidgetRenderCadence {
+        let fullFps = AppSettings.effectiveWidgetFps(fpsCap: fpsCap, gamingMode: gamingMode)
+        if isInIdleClockMode {
+            return anyClockRolling ? .active(fps: fullFps) : .stopped
+        }
+        if !hasSyncedLyrics || displayMode == "AlbumOnly" {
+            return isPlaying ? .progressOnly(hz: 4.0) : .stopped
+        }
+        return .active(fps: fullFps)
+    }
+
+    static func delayUntilNextMinuteBoundary(from now: Date = Date(), calendar: Calendar = .current) -> TimeInterval {
+        let comps = calendar.dateComponents([.second, .nanosecond], from: now)
+        let sec = Double(comps.second ?? 0) + Double(comps.nanosecond ?? 0) / 1_000_000_000.0
+        return max(0.05, (60.0 - sec) + 0.03)
+    }
+
+    private func desiredTimerInterval(forceActiveClock: Bool = false) -> TimeInterval? {
+        if isInIdleClockMode {
+            if forceActiveClock || anyClockSlotRolling() {
+                let fullFps = AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode)
+                return 1.0 / Double(fullFps)
+            }
+            return nil
+        }
+        let cadence = Self.targetRenderCadence(
+            hasSyncedLyrics: currentLyrics.hasSyncedLyrics,
+            displayMode: settings.displayMode,
+            isPlaying: mediaService.isPlaying,
+            isInIdleClockMode: false,
+            anyClockRolling: false,
+            fpsCap: settings.fpsCap,
+            gamingMode: settings.gamingMode
+        )
+        // Run one immediate refresh tick when paused so UI/progress snaps before stopping.
+        return cadence.timerInterval ?? (1.0 / Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode)))
+    }
+
+    private func ensureRenderingStarted(forceActiveClock: Bool = false) {
+        guard !isClosing, !isFullscreenActive, !isManuallyHidden else { return }
+        if isAutoHidden && !showsIdleClockWhenHidden { return }
+
+        if !isInIdleClockMode || forceActiveClock || anyClockSlotRolling() {
+            cancelClockWakeTimer()
+        }
+
+        let interval = desiredTimerInterval(forceActiveClock: forceActiveClock)
+            ?? (1.0 / Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode)))
+
+        if renderTimer != nil && abs(currentTimerInterval - interval) < 0.001 {
+            return
+        }
+
+        renderTimer?.invalidate()
+        renderTimer = nil
+        currentTimerInterval = interval
         lastFrameTimestamp = ProcessInfo.processInfo.systemUptime
-        let fps = Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode))
-        let timer = Timer(timeInterval: 1.0 / fps, repeats: true) { [weak self] _ in
+
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             self?.onRenderTick()
         }
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
     }
 
-    private func stopRenderingLoop() {
+    private func stopRenderingLoop(cancelClockWake: Bool = true) {
         renderTimer?.invalidate()
         renderTimer = nil
+        currentTimerInterval = 0
+        if cancelClockWake {
+            cancelClockWakeTimer()
+        }
+    }
+
+    private func cancelClockWakeTimer() {
+        clockWakeTimer?.invalidate()
+        clockWakeTimer = nil
+    }
+
+    private func restClockUntilNextMinute() {
+        stopRenderingLoop(cancelClockWake: false)
+        guard !isClosing, isInIdleClockMode, !isFullscreenActive, !isManuallyHidden else { return }
+
+        cancelClockWakeTimer()
+        let delay = Self.delayUntilNextMinuteBoundary()
+        let wake = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.clockWakeTimer = nil
+            guard !self.isClosing, self.isInIdleClockMode, !self.isFullscreenActive, !self.isManuallyHidden else { return }
+            self.updateClockTime(dt: 1.0 / 60.0)
+            if self.anyClockSlotRolling() {
+                self.ensureRenderingStarted(forceActiveClock: true)
+            } else {
+                self.restClockUntilNextMinute()
+            }
+        }
+        RunLoop.main.add(wake, forMode: .common)
+        clockWakeTimer = wake
     }
 
     private func onRenderTick() {
@@ -1671,18 +1800,28 @@ final class MainOverlayController: NSObject {
             stopRenderingLoop()
             return
         }
-        guard !isClosing, panel.isVisible, !isManuallyHidden else { return }
-        if isAutoHidden && !showsIdleClockWhenHidden { return }
+        guard !isClosing, panel.isVisible, !isManuallyHidden else {
+            stopRenderingLoop()
+            return
+        }
+        if isAutoHidden && !showsIdleClockWhenHidden {
+            stopRenderingLoop()
+            return
+        }
 
         let now = ProcessInfo.processInfo.systemUptime
         var dt = now - lastFrameTimestamp
         lastFrameTimestamp = now
         let targetFps = Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode))
-        if dt <= 0 { dt = 1.0 / targetFps }
+        if dt <= 0 || dt > 1.0 { dt = 1.0 / targetFps }
 
         if isAutoHidden && showsIdleClockWhenHidden {
             updateClockTime(dt: dt)
             return
+        }
+
+        if let wanted = desiredTimerInterval(), abs(wanted - currentTimerInterval) > 0.001 {
+            ensureRenderingStarted()
         }
 
         if !settings.gamingMode && settings.audioReactiveGlow {
@@ -1727,7 +1866,7 @@ final class MainOverlayController: NSObject {
             albumOnlyTotalTime.stringValue = s
         }
 
-        guard currentLyrics.hasSyncedLyrics else {
+        guard currentLyrics.hasSyncedLyrics, settings.displayMode != "AlbumOnly" else {
             CATransaction.commit()
             if !mediaService.isPlaying { stopRenderingLoop() }
             return
@@ -2299,6 +2438,7 @@ final class MainOverlayController: NSObject {
         SettingsService.save(settings)
         updatePresetHighlight()
         applyThemedLyricColors(currentPalette)
+        ensureRenderingStarted()
         vibeWindow?.setThemeColoredLyrics(enabled)
     }
 
@@ -2309,6 +2449,7 @@ final class MainOverlayController: NSObject {
         SettingsService.save(settings)
         updatePresetHighlight()
         audioBeatService.updateState(isPlaying: mediaService.isPlaying, isGamingMode: settings.gamingMode, isAudioReactiveEnabled: enabled)
+        ensureRenderingStarted()
     }
 
     func applyGamingMode(_ enabled: Bool) {
@@ -2582,10 +2723,12 @@ final class MainOverlayController: NSObject {
     private func transitionFromIdleClock() {
         if isFullscreenActive || !isInIdleClockMode { return }
         isInIdleClockMode = false
+        cancelClockWakeTimer()
         idleClockRoot.isHidden = true
         mediaContentRoot.isHidden = false
         mediaContentRoot.alphaValue = 1.0
         applyDisplayModeAndTheme()
+        ensureRenderingStarted()
     }
 
     private func anyClockSlotRolling() -> Bool {
@@ -2598,6 +2741,7 @@ final class MainOverlayController: NSObject {
         let minuteKey = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
         let newMinute = minuteKey != shownClockMinute
         if !newMinute && !forceUpdate && !anyClockSlotRolling() {
+            restClockUntilNextMinute()
             return
         }
         shownClockMinute = minuteKey
@@ -2681,6 +2825,9 @@ final class MainOverlayController: NSObject {
         applyDisplayModeAndTheme()
         updateFullscreenPill()
         statusBarService?.updateLockState(locked)
+        if !locked {
+            ensureRenderingStarted()
+        }
     }
 
     func handleMediaShortcutHold(_ holding: Bool) {
@@ -2943,6 +3090,10 @@ final class MainOverlayController: NSObject {
     func cleanupAndClose() {
         isClosing = true
         stopRenderingLoop()
+        if let obs = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            wakeObserver = nil
+        }
         releaseResizeHold(reflow: false)
         presetDeleteDisarmTimers.values.forEach { $0.invalidate() }
         presetDeleteDisarmTimers.removeAll()
