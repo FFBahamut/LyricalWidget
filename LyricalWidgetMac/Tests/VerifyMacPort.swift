@@ -338,6 +338,86 @@ struct VerifyMacPort {
             "hitAll=\(hitAllControls) zoom=\(maxDidZoom) fs=\(fsDidEnter) closed=\(closedByBtn)"
         )
 
+        // 24. Monotonic playback clock extrapolation & pause/duration bounds
+        let pPlay = MacMediaService.extrapolatePosition(basePosition: 10.0, elapsedSec: 0.35, playbackRate: 1.0, duration: 180.0, isPlaying: true)
+        let pPause = MacMediaService.extrapolatePosition(basePosition: 10.35, elapsedSec: 4.0, playbackRate: 1.0, duration: 180.0, isPlaying: false)
+        let pCap = MacMediaService.extrapolatePosition(basePosition: 179.0, elapsedSec: 5.0, playbackRate: 1.0, duration: 180.0, isPlaying: true)
+        check(
+            "MacMediaService monotonic clock extrapolation + pause freeze + duration cap",
+            abs(pPlay - 10.35) < 0.001 && abs(pPause - 10.35) < 0.001 && abs(pCap - 180.0) < 0.001,
+            "play=\(pPlay) pause=\(pPause) cap=\(pCap)"
+        )
+
+        // 25. Deterministic Moonlight Bloom timeline simulation:
+        // play (estimated) -> late word-sync upgrade (in-place swap, zero reset) -> pause/resume -> jitter smooth -> backward seek (<800ms) -> backward line seek -> forward seek -> interlude
+        let mbStage = FlippedView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
+        let mbSync = MoonlightBloomRenderer(stage: mbStage, showInterludeNote: false)
+        let estLines = [
+            LyricLine(timestamp: 1.0, text: "I tried some drugs", duration: 3.0),
+            LyricLine(timestamp: 4.5, text: "same without you", duration: 3.2),
+            LyricLine(timestamp: 8.0, text: "blinded by lights", duration: 2.8),
+            LyricLine(timestamp: 25.0, text: "far later line", duration: 3.0)
+        ]
+        let wsLines = [
+            LyricLine(timestamp: 1.0, text: "I tried some drugs", duration: 3.0, words: [
+                LyricWord(timestamp: 1.0, duration: 0.4, text: "I "),
+                LyricWord(timestamp: 1.5, duration: 0.6, text: "tried "),
+                LyricWord(timestamp: 2.3, duration: 0.6, text: "some "),
+                LyricWord(timestamp: 3.0, duration: 0.8, text: "drugs")
+            ]),
+            LyricLine(timestamp: 4.5, text: "same without you", duration: 3.2, words: [
+                LyricWord(timestamp: 4.5, duration: 0.8, text: "same "),
+                LyricWord(timestamp: 5.3, duration: 0.9, text: "without "),
+                LyricWord(timestamp: 6.4, duration: 1.0, text: "you")
+            ]),
+            LyricLine(timestamp: 8.0, text: "blinded by lights", duration: 2.8),
+            LyricLine(timestamp: 25.0, text: "far later line", duration: 3.0)
+        ]
+        mbSync.updateLyrics(LrcDocument(provider: "LRCLIB", lines: estLines))
+
+        // Play through line 0 in estimated mode
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 1.05, isPlaying: true)
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.35, isPlaying: true)
+        let estOk = mbSync.debugActiveLineIndex == 0 && !mbSync.debugIsWordSyncedActive
+
+        // Late word-sync upgrade arrives mid-line (must preserve line 0, position, and phrase generation without replay)
+        let genBeforeUpgrade = mbSync.debugPhraseGeneration
+        mbSync.updateLyrics(LrcDocument(provider: "NetEase", lines: wsLines), preserveActivePhrase: true)
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.37, isPlaying: true)
+        let swapOk = mbSync.debugPhraseGeneration == genBeforeUpgrade
+            && mbSync.debugActiveLineIndex == 0
+            && mbSync.debugIsWordSyncedActive
+            && mbSync.debugActiveWordText == "some"
+
+        // Pause freezes word count & position, resume advances seamlessly
+        let revealedAtPause = mbSync.debugRevealedWordCount
+        for _ in 0..<8 {
+            _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.37, isPlaying: false)
+        }
+        let pauseOk = mbSync.debugRevealedWordCount == revealedAtPause && abs(mbSync.debugLastPosMs - 2370.0) < 0.1
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 3.05, isPlaying: true)
+        let resumeWordOk = mbSync.debugActiveWordText == "drugs"
+
+        // Advance to line 1 (5.80s), verify small jitter (-80ms) is smoothed while playing, then real backward seek (-500ms) updates line/words
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 4.55, isPlaying: true)
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.80, isPlaying: true)
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.72, isPlaying: true)
+        let jitterSmoothed = abs(mbSync.debugLastPosMs - 5800.0) < 0.1
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.20, isPlaying: true) // -600ms real backward seek (<800ms old clamp!)
+        let backWithinLineOk = abs(mbSync.debugLastPosMs - 5200.0) < 0.1 && mbSync.debugActiveLineIndex == 1 && mbSync.debugActiveWordText == "same"
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 1.60, isPlaying: true) // backward seek across lines
+        let backLineOk = mbSync.debugActiveLineIndex == 0 && mbSync.debugActiveWordText == "tried"
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 8.20, isPlaying: true) // forward seek to line 2
+        let fwdLineOk = mbSync.debugActiveLineIndex == 2
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 16.50, isPlaying: true) // interlude gap before line 3
+        let interludeOk = mbSync.debugActiveLineIndex == -1
+        let settingsPreserved = AppSettings().syncOffsetMs == 150 && abs(AppSettings().moonlightWordLeadMs - 60.0) < 0.1
+        check(
+            "Moonlight Bloom simulation: late swap, pause/resume, jitter vs seek, lookup & offsets",
+            estOk && swapOk && pauseOk && resumeWordOk && jitterSmoothed && backWithinLineOk && backLineOk && fwdLineOk && interludeOk && settingsPreserved,
+            "est=\(estOk) swap=\(swapOk) pause=\(pauseOk) res=\(resumeWordOk) jit=\(jitterSmoothed) bwIn=\(backWithinLineOk) bwL=\(backLineOk) fwL=\(fwdLineOk) gap=\(interludeOk)"
+        )
+
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)
     }

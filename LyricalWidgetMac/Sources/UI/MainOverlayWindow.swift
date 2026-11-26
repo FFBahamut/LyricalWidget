@@ -1125,6 +1125,8 @@ final class MainOverlayController: NSObject {
             }
         }
         mediaService.onTimelineResynced = { [weak self] _ in
+            self?.lyricsOnlyMoonlight?.notifySeek()
+            self?.sideMoonlight?.notifySeek()
             self?.ensureRenderingStarted()
             self?.vibeWindow?.handleTimelineResyncedFromMainWindow()
         }
@@ -1212,7 +1214,7 @@ final class MainOverlayController: NSObject {
                 DispatchQueue.main.async {
                     guard seqId == self.trackSequenceId else { return }
                     self.currentLyrics = upgraded
-                    self.rebuildLyricsViews()
+                    self.rebuildLyricsViews(isLateUpgrade: true)
                     self.applyDisplayModeAndTheme()
                     if let vw = self.vibeWindow, self.isFullscreenActive {
                         vw.updateLyricsFromMainWindow(upgraded, for: track)
@@ -1388,11 +1390,13 @@ final class MainOverlayController: NSObject {
 
     // MARK: - Rebuild Lyrics & Static Layout
 
-    private func rebuildLyricsViews() {
+    private func rebuildLyricsViews(isLateUpgrade: Bool = false) {
         lyricsOnlyMoonlight?.maxFontSize = settings.fontSize * 1.7
         sideMoonlight?.maxFontSize = settings.fontSize * 1.5
-        lyricsOnlyMoonlight?.updateLyrics(currentLyrics)
-        sideMoonlight?.updateLyrics(currentLyrics)
+        lyricsOnlyMoonlight?.wordLeadMs = settings.moonlightWordLeadMs
+        sideMoonlight?.wordLeadMs = settings.moonlightWordLeadMs
+        lyricsOnlyMoonlight?.updateLyrics(currentLyrics, preserveActivePhrase: isLateUpgrade)
+        sideMoonlight?.updateLyrics(currentLyrics, preserveActivePhrase: isLateUpgrade)
 
         lyricsOnlyViewport.canvasView.subviews.forEach { $0.removeFromSuperview() }
         sideLyricsViewport.canvasView.subviews.forEach { $0.removeFromSuperview() }
@@ -1557,6 +1561,14 @@ final class MainOverlayController: NSObject {
         if settings.isMoonlightBloom {
             CATransaction.commit()
             var settled = true
+            let clock = mediaService.clockSnapshot()
+            let totalOffsetMs = settings.syncOffsetMs + currentLyrics.userOffsetMs
+            lyricsOnlyMoonlight?.wordLeadMs = settings.moonlightWordLeadMs
+            sideMoonlight?.wordLeadMs = settings.moonlightWordLeadMs
+            lyricsOnlyMoonlight?.syncDebugOffsetMs = totalOffsetMs
+            sideMoonlight?.syncDebugOffsetMs = totalOffsetMs
+            lyricsOnlyMoonlight?.syncDebugDriftMs = clock.driftMs
+            sideMoonlight?.syncDebugDriftMs = clock.driftMs
             lyricsOnlyMoonlight?.liteEffects = settings.gamingMode
             sideMoonlight?.liteEffects = settings.gamingMode
             if !lyricsOnlyView.isHidden {

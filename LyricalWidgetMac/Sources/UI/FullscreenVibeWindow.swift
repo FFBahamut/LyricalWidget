@@ -770,12 +770,15 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         guard track.isValid, track.cacheKey == currentTrackKey else { return }
         if !doc.hasSyncedLyrics && currentLyrics.hasSyncedLyrics { return }
         if !doc.hasSyncedLyrics && currentLyrics.lines.count >= doc.lines.count && !isLyricsFetching { return }
+        let isUpgrade = currentLyrics.hasSyncedLyrics && doc.hasSyncedLyrics && doc.lines.count == currentLyrics.lines.count
         lyricsFetchTask?.cancel()
         isLyricsFetching = false
         currentLyrics = doc
-        rebuildLyricsViews()
+        rebuildLyricsViews(isLateUpgrade: isUpgrade)
         setInstrumentalMode(!doc.hasSyncedLyrics)
-        applyLayoutMode(isKinetic: isKineticMode)
+        if !isUpgrade {
+            applyLayoutMode(isKinetic: isKineticMode)
+        }
     }
 
     func updatePlaybackStateFromMainWindow(_ isPlaying: Bool) {
@@ -785,6 +788,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
     }
 
     func handleTimelineResyncedFromMainWindow() {
+        moonlightRenderer?.notifySeek()
         if lastFrameTimestamp == 0 {
             lastFrameTimestamp = ProcessInfo.processInfo.systemUptime
         }
@@ -1954,9 +1958,8 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
                 DispatchQueue.main.async {
                     guard myId == self.paletteUpdateId, !Task.isCancelled else { return }
                     self.currentLyrics = upgraded
-                    self.rebuildLyricsViews()
+                    self.rebuildLyricsViews(isLateUpgrade: true)
                     self.setInstrumentalMode(!upgraded.hasSyncedLyrics)
-                    self.applyLayoutMode(isKinetic: self.isKineticMode)
                 }
             }
             guard !Task.isCancelled, myId == self.paletteUpdateId else { return }
@@ -2075,8 +2078,9 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         layoutSplitGeometry(size: frame.size)
     }
 
-    private func rebuildLyricsViews() {
-        moonlightRenderer?.updateLyrics(currentLyrics)
+    private func rebuildLyricsViews(isLateUpgrade: Bool = false) {
+        moonlightRenderer?.wordLeadMs = settings.moonlightWordLeadMs
+        moonlightRenderer?.updateLyrics(currentLyrics, preserveActivePhrase: isLateUpgrade)
         spotlightFogRenderer?.updateLyrics(currentLyrics)
         liveCodeRenderer?.updateLyrics(currentLyrics)
 
@@ -2630,6 +2634,10 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
     private func updateKineticFrame(dt: Double, effectivePos: TimeInterval, currentTimeSec: Double) {
         switch kineticPreset {
         case "MoonlightBloom":
+            let clock = mediaService.clockSnapshot()
+            moonlightRenderer?.wordLeadMs = settings.moonlightWordLeadMs
+            moonlightRenderer?.syncDebugOffsetMs = settings.syncOffsetMs + currentLyrics.userOffsetMs
+            moonlightRenderer?.syncDebugDriftMs = clock.driftMs
             _ = moonlightRenderer?.updateFrame(
                 dt: dt,
                 positionSec: effectivePos,
