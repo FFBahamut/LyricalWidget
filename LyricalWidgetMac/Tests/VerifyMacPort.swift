@@ -305,7 +305,38 @@ struct VerifyMacPort {
             fsHasMini && zoomedFrame.width >= preZoomFrame.width && btnCtrl.accessibilityLabel() == "Close Visualizer",
             "fsMini=\(fsHasMini) zoomed=\(zoomedFrame) screens=\(NSScreen.screens.count)"
         )
-        vibeWin.closeVibe()
+
+        // 23. Exercise real WindowControlButton hitTest + action dispatch (not obstructed by windowHairline)
+        func findControlButtons(in view: NSView) -> [WindowControlButton] {
+            var list: [WindowControlButton] = []
+            if let b = view as? WindowControlButton { list.append(b) }
+            for sub in view.subviews { list.append(contentsOf: findControlButtons(in: sub)) }
+            return list
+        }
+        let ctrlBtns = findControlButtons(in: vibeWin.contentView!)
+        var hitAllControls = ctrlBtns.count == 4
+        for b in ctrlBtns {
+            let winPt = b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)
+            if vibeWin.contentView?.hitTest(winPt) !== b { hitAllControls = false }
+        }
+        var closedByBtn = false
+        vibeWin.onClosedCallback = { closedByBtn = true }
+        if let maxBtn = ctrlBtns.first(where: { $0.accessibilityLabel() == "Maximize" || $0.accessibilityLabel() == "Restore" }) {
+            _ = NSApp.sendAction(maxBtn.action!, to: maxBtn.target, from: maxBtn)
+        }
+        let maxDidZoom = vibeWin.isZoomed
+        if let fsBtn = ctrlBtns.first(where: { $0.accessibilityLabel() == "Fullscreen" || $0.accessibilityLabel() == "Exit Fullscreen" }) {
+            _ = NSApp.sendAction(fsBtn.action!, to: fsBtn.target, from: fsBtn)
+        }
+        let fsDidEnter = vibeWin.styleMask.contains(.miniaturizable) && vibeWin.frame.size == (NSScreen.main?.frame.size ?? vibeWin.frame.size)
+        if let closeBtn = ctrlBtns.first(where: { $0.accessibilityLabel() == "Close Visualizer" }) {
+            _ = NSApp.sendAction(closeBtn.action!, to: closeBtn.target, from: closeBtn)
+        }
+        check(
+            "WindowControlButton hitTest unobstructed + action paths execute",
+            hitAllControls && maxDidZoom && fsDidEnter && closedByBtn,
+            "hitAll=\(hitAllControls) zoom=\(maxDidZoom) fs=\(fsDidEnter) closed=\(closedByBtn)"
+        )
 
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)

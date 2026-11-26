@@ -27,9 +27,15 @@ class HoverTrackingView: FlippedView {
     }
 }
 
+final class PassThroughView: FlippedView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class WindowControlButton: NSButton {
     var isCloseButton: Bool = false
+    var debugName: String = ""
     var onHoverChanged: ((Bool) -> Void)?
+    var onDebugLog: ((String) -> Void)?
     private var isHovered = false
     private var isPressed = false
     private var trackingAreaRef: NSTrackingArea?
@@ -46,6 +52,8 @@ final class WindowControlButton: NSButton {
         addTrackingArea(area)
         trackingAreaRef = area
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
@@ -64,6 +72,7 @@ final class WindowControlButton: NSButton {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onDebugLog?("(a) mouseDown button=\(debugName) enabled=\(isEnabled) targetNil=\(target == nil) action=\(String(describing: action)) winKey=\(window?.isKeyWindow ?? false)")
         guard isEnabled else { return }
         isPressed = true
         updateAppearance()
@@ -85,8 +94,10 @@ final class WindowControlButton: NSButton {
 
         isPressed = false
         updateAppearance()
+        onDebugLog?("(a2) mouseUp button=\(debugName) inside=\(inside) bounds=\(bounds) target=\(String(describing: target))")
         if inside {
-            _ = target?.perform(action, with: self)
+            let sent = NSApp.sendAction(action!, to: target, from: self)
+            onDebugLog?("(a3) sendAction button=\(debugName) returned=\(sent)")
         }
     }
 
@@ -129,6 +140,8 @@ final class ClickSeekBarView: FlippedView {
         onSeekRatio?(ratio)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
     }
@@ -158,6 +171,8 @@ final class VerticalVolumeTrackView: FlippedView {
         let ratio = max(0.0, min(1.0, 1.0 - (Double(pt.y) / h)))
         onVolumeRatioChanged?(ratio)
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
@@ -250,7 +265,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
     private var windowedIsMaximized = false
     private var normalRect: CGRect = .zero
     private var savedNonMaxRect: CGRect = .zero
-    private var windowHairline = NSView()
+    private var windowHairline = PassThroughView()
 
     // Background / Frosted / Orbs Layers
     private let rootView = FlippedView()
@@ -1598,7 +1613,25 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         btn.action = action
     }
 
+    private static func logControlsDebug(_ msg: String) {
+        guard CommandLine.arguments.contains("--debug-controls") else { return }
+        let line = "[ControlsDebug] \(msg)\n"
+        fputs(line, stderr)
+        let path = "/tmp/lyrical_controls_debug.log"
+        if let data = line.data(using: .utf8) {
+            if FileManager.default.fileExists(atPath: path), let fh = try? FileHandle(forWritingTo: URL(fileURLWithPath: path)) {
+                _ = try? fh.seekToEnd()
+                try? fh.write(contentsOf: data)
+                try? fh.close()
+            } else {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
+        }
+    }
+
     private func styleWindowButton(_ btn: WindowControlButton, symbol: String, action: Selector, label: String, isClose: Bool) {
+        btn.debugName = label
+        btn.onDebugLog = { Self.logControlsDebug($0) }
         btn.isBordered = false
         btn.isCloseButton = isClose
         btn.wantsLayer = true
@@ -1720,11 +1753,15 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         switch event.type {
         case .leftMouseDown:
             if loc.y >= topZoneY {
-                if let hit = rootView.hitTest(loc) {
+                let hit = rootView.hitTest(loc)
+                let boxLoc = rootView.convert(loc, from: nil)
+                Self.logControlsDebug("handleChromeDragEvent down loc=\(loc) boxFrame=\(windowControlsBox.frame) topModeFrame=\(topModeBar.frame) hit=\(String(describing: hit)) isMovable=\(isMovableByWindowBackground)")
+                if let hit {
                     let isInteractiveControl = hit is NSButton
                         || hit.isDescendant(of: topModeBar)
                         || hit.isDescendant(of: windowControlsBox)
                         || (!hoverMenuOverlay.isHidden && hit.isDescendant(of: hoverMenuBox))
+                    Self.logControlsDebug("hitTest interactive=\(isInteractiveControl) inControlsBox=\(hit.isDescendant(of: windowControlsBox)) boxLoc=\(boxLoc)")
                     if isInteractiveControl {
                         return event
                     }
@@ -3078,9 +3115,23 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         setButtonTitle(btnTogglePosterDim, settings.posterDimMode ? "Tone: Dim" : "Tone: Vivid")
     }
 
-    @objc private func onWinFullscreenClicked() { toggleFullscreen() }
-    @objc private func onWinMinimizeClicked() { miniaturize(nil) }
+    @objc private func onWinFullscreenClicked() {
+        Self.logControlsDebug("(b) onWinFullscreenClicked before isFS=\(isFullscreen) frame=\(frame) styleMask=\(styleMask.rawValue) isKey=\(isKeyWindow) canKey=\(canBecomeKey)")
+        toggleFullscreen()
+        Self.logControlsDebug("(c) onWinFullscreenClicked after isFS=\(isFullscreen) frame=\(frame) styleMask=\(styleMask.rawValue) hasMini=\(styleMask.contains(.miniaturizable))")
+    }
+    @objc private func onWinMinimizeClicked() {
+        Self.logControlsDebug("(b) onWinMinimizeClicked before isFS=\(isFullscreen) isMini=\(isMiniaturized) styleMask=\(styleMask.rawValue) hasMini=\(styleMask.contains(.miniaturizable)) isKey=\(isKeyWindow) canKey=\(canBecomeKey)")
+        miniaturize(nil)
+        if CommandLine.arguments.contains("--debug-controls") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+                guard let self else { return }
+                Self.logControlsDebug("(c) onWinMinimizeClicked after isMini=\(self.isMiniaturized) visible=\(self.isVisible) isFS=\(self.isFullscreen)")
+            }
+        }
+    }
     @objc private func onWinMaximizeClicked() {
+        Self.logControlsDebug("(b) onWinMaximizeClicked before isFS=\(isFullscreen) isZoomed=\(isZoomed) windowedIsMax=\(windowedIsMaximized) frame=\(frame) styleMask=\(styleMask.rawValue)")
         guard !isFullscreen else { return }
         if windowedIsMaximized && !isZoomed {
             windowedIsMaximized = false
@@ -3095,9 +3146,14 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         }
         updateWindowControls()
         saveWindowPlacement()
+        Self.logControlsDebug("(c) onWinMaximizeClicked after isZoomed=\(isZoomed) windowedIsMax=\(windowedIsMaximized) frame=\(frame)")
     }
 
-    @objc private func onExitClicked() { closeVibe() }
+    @objc private func onExitClicked() {
+        Self.logControlsDebug("(b) onExitClicked before visible=\(isVisible) isFS=\(isFullscreen)")
+        closeVibe()
+        Self.logControlsDebug("(c) onExitClicked after visible=\(isVisible) isClosing=\(isClosingWindow)")
+    }
 
     @objc private func onAmbientPausedPillClicked() {
         mediaService.tryTogglePlayPause()
@@ -3241,6 +3297,8 @@ private final class HoverMenuItemButton: HoverTrackingView {
     override func mouseDown(with event: NSEvent) {
         onClick()
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
