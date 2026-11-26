@@ -418,6 +418,102 @@ struct VerifyMacPort {
             "est=\(estOk) swap=\(swapOk) pause=\(pauseOk) res=\(resumeWordOk) jit=\(jitterSmoothed) bwIn=\(backWithinLineOk) bwL=\(backLineOk) fwL=\(fwdLineOk) gap=\(interludeOk)"
         )
 
+        // 26. v2.5.0 -> v2.5.1 settings migration (decodes legacy JSON preserving user offsets/bounds & initializing presets)
+        let v250Json = """
+        {
+          "animationStyle" : "Moonlight Bloom",
+          "audioReactiveGlow" : false,
+          "autoHideWhenPaused" : false,
+          "backgroundStyle" : "Transparent",
+          "browserMediaBehavior" : 0,
+          "displayMode" : "AlbumAndLyrics",
+          "fontSize" : 22,
+          "fpsCap" : 60,
+          "fullscreenKineticIcons" : true,
+          "fullscreenKineticPreset" : "MoonlightBloom",
+          "fullscreenKineticVibe" : "Auto",
+          "fullscreenLayoutMode" : "Split",
+          "gamingMode" : false,
+          "hasCustomPosition" : true,
+          "hasSeenWelcome" : true,
+          "height" : 361,
+          "isHidden" : false,
+          "isLocked" : false,
+          "lastSeenVersion" : "2.5.0",
+          "left" : 460,
+          "lyricAlignment" : "Center",
+          "moonlightFisheyeEnabled" : false,
+          "moonlightWordLeadMs" : 60,
+          "opacity" : 0.95,
+          "posterDimMode" : true,
+          "showIdleClock" : true,
+          "showKineticPacingPill" : true,
+          "showSubLines" : true,
+          "showTrackSwitchBanner" : true,
+          "spotlightBackdropMode" : "HdArtwork",
+          "syncOffsetMs" : 0,
+          "themeColoredLyrics" : true,
+          "top" : 626,
+          "vibeIsFullscreen" : false,
+          "vibeWindowBounds" : { "height" : 754, "left" : 239, "top" : 199, "width" : 1231 },
+          "vibeWindowState" : "Normal",
+          "visibleLinesMode" : "5",
+          "widgetAlbumArtSize" : 150,
+          "width" : 667
+        }
+        """
+        let migrated = try? SettingsService.decodeAndMigrate(data: Data(v250Json.utf8))
+        check(
+            "Settings v2.5.0 -> v2.5.1 migration preserves values & initializes defaults",
+            migrated != nil
+                && migrated?.settingsVersion == AppSettings.currentSchemaVersion
+                && migrated?.hasSeenWelcome == true
+                && migrated?.hasCompletedOnboarding == false
+                && migrated?.syncOffsetMs == 0
+                && abs((migrated?.moonlightWordLeadMs ?? 0) - 60.0) < 0.1
+                && migrated?.vibeWindowBounds?.width == 1231
+                && migrated?.presets.isEmpty == true
+                && migrated?.restoreVibeLayout == false,
+            "ver=\(migrated?.settingsVersion ?? -1)"
+        )
+
+        // 27. WidgetPreset & WidgetState capture, clean, apply & match (ignoring bounds)
+        let presetSample = AppSettings()
+        presetSample.displayMode = "LyricsOnly"
+        presetSample.backgroundStyle = "Transparent"
+        let captured = WidgetPreset(name: "  Night\nMode  ", state: WidgetState.capture(presetSample))
+        let dup = WidgetPreset(name: "nightmode", state: WidgetState.capture(presetSample))
+        let cleaned = WidgetPreset.clean([captured, dup, WidgetPreset(name: "   ", state: WidgetState())])
+        let movedCopy = AppSettings()
+        captured.state.apply(to: movedCopy)
+        movedCopy.left = 910
+        movedCopy.top = 240
+        check(
+            "WidgetPreset clean, apply & coordinate-invariant matches",
+            cleaned.count == 1 && cleaned.first?.name == "NightMode" && captured.state.matches(movedCopy),
+            "count=\(cleaned.count) name=\(cleaned.first?.name ?? "") match=\(captured.state.matches(movedCopy))"
+        )
+
+        // 28. MoonlightTint chromatic vs monochrome + non-resetting setTint
+        let tintChromatic = MoonlightTint.fromPalette(pal)
+        let tintMono = MoonlightTint.fromPalette(VibePalette.default())
+        let genBeforeTint = mbSync.debugPhraseGeneration
+        mbSync.setTint(tintChromatic)
+        let tintPreservedPhrase = mbSync.debugPhraseGeneration == genBeforeTint && mbSync.currentTint == tintChromatic
+        check(
+            "MoonlightTint lifting + in-place renderer setTint without phrase reset",
+            tintChromatic != nil && tintMono == nil && tintPreservedPhrase,
+            "chrom=\(tintChromatic != nil) monoNil=\(tintMono == nil) preserved=\(tintPreservedPhrase)"
+        )
+
+        // 29. Gaming Mode 30 FPS cap preserves user fpsCap while clamping active rate
+        check(
+            "AppSettings Gaming Mode 30 FPS cap + version 2.5.1",
+            AppSettings.effectiveWidgetFps(fpsCap: 60, gamingMode: true) == 30
+                && AppSettings.effectiveWidgetFps(fpsCap: 60, gamingMode: false) == 60
+                && AppVersionInfo.version == "2.5.1"
+        )
+
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)
     }

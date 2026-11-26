@@ -66,6 +66,8 @@ final class MoonlightBloomRenderer {
     var maxFontSize: Double = .infinity
     var holdLayout = false
     var liteEffects = false
+    private var tint: MoonlightTint?
+    var currentTint: MoonlightTint? { tint }
 
     var debugActiveLineIndex: Int { currentIndex }
     var debugActiveWordText: String { current?.activeWordText ?? "" }
@@ -123,6 +125,20 @@ final class MoonlightBloomRenderer {
 
     func notifySeek() {
         explicitSeekPending = true
+    }
+
+    /// Tints words, glows, and sparkles from album palette (nil restores silver-white look) without interrupting active phrase timing.
+    func setTint(_ newTint: MoonlightTint?) {
+        if newTint == tint { return }
+        tint = newTint
+        let sparkleColor = newTint?.outerGlowColor ?? .white
+        let starCG = newTint == nil ? Self.sparkleStarImage : Self.createSparkleStarImage(color: sparkleColor)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        current?.applyTint(newTint)
+        for phrase in exiting { phrase.applyTint(newTint) }
+        for s in sparkles { s.setImage(starCG) }
+        CATransaction.commit()
     }
 
     private static func linesMatchForInPlaceUpgrade(_ oldLines: [LyricLine], _ newLines: [LyricLine], at index: Int) -> Bool {
@@ -424,7 +440,8 @@ final class MoonlightBloomRenderer {
             climaxAtMs: climaxAtMs,
             slideDirection: isInPlaceSwap ? 0 : slideDirection,
             lite: liteEffects,
-            lens: lensMode
+            lens: lensMode,
+            tint: tint
         )
         current = phrase
         phraseLayer.addSublayer(phrase.root)
@@ -561,7 +578,7 @@ final class MoonlightBloomRenderer {
         }
     }
 
-    private static func createSparkleStarImage() -> CGImage? {
+    private static func createSparkleStarImage(color: NSColor = .white) -> CGImage? {
         let dim = 64
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -576,9 +593,9 @@ final class MoonlightBloomRenderer {
 
         let center = CGPoint(x: Double(dim) * 0.5, y: Double(dim) * 0.5)
         let glowColors = [
-            NSColor(white: 1.0, alpha: 0.55).cgColor,
-            NSColor(white: 1.0, alpha: 0.16).cgColor,
-            NSColor(white: 1.0, alpha: 0.0).cgColor
+            color.withAlphaComponent(0.55).cgColor,
+            color.withAlphaComponent(0.16).cgColor,
+            color.withAlphaComponent(0.0).cgColor
         ] as CFArray
         if let glowGrad = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 0.35, 1.0]) {
             ctx.drawRadialGradient(glowGrad, startCenter: center, startRadius: 0, endCenter: center, endRadius: 24.0, options: [])
@@ -595,7 +612,7 @@ final class MoonlightBloomRenderer {
         star.closeSubpath()
 
         ctx.addPath(star)
-        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.setFillColor(color.cgColor)
         ctx.fillPath()
         return ctx.makeImage()
     }
@@ -734,6 +751,10 @@ final class MoonlightBloomRenderer {
             layer.bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
         }
 
+        func setImage(_ image: CGImage?) {
+            layer.contents = image
+        }
+
         func start(anchor: Word, at: CGPoint, size: Double, life: Double) {
             self.age = 0
             self.life = life
@@ -813,7 +834,7 @@ final class MoonlightBloomRenderer {
 
     private final class Word {
         let layer = CALayer()
-        let glyphLayer = CALayer()
+        let glyphLayer: CALayer
         let text: String
         var startMs: Double
         let x: Double
@@ -821,6 +842,12 @@ final class MoonlightBloomRenderer {
         let row: Int
         let rowHeight: Double
         let pad: Double
+        let boxW: Double
+        let boxH: Double
+        let textTopOffset: Double
+        let renderScale: Double
+        let backingScale: Double
+        let isClimaxWord: Bool
         let sheenLayer: CAGradientLayer?
         let surgeLayer: CALayer?
         var droplets: [Droplet] = []
@@ -836,6 +863,13 @@ final class MoonlightBloomRenderer {
             row: Int,
             rowHeight: Double,
             pad: Double,
+            boxW: Double,
+            boxH: Double,
+            textTopOffset: Double,
+            renderScale: Double,
+            backingScale: Double,
+            isClimaxWord: Bool,
+            glyphLayer: CALayer,
             sheenLayer: CAGradientLayer?,
             surgeLayer: CALayer?
         ) {
@@ -846,6 +880,13 @@ final class MoonlightBloomRenderer {
             self.row = row
             self.rowHeight = rowHeight
             self.pad = pad
+            self.boxW = boxW
+            self.boxH = boxH
+            self.textTopOffset = textTopOffset
+            self.renderScale = renderScale
+            self.backingScale = backingScale
+            self.isClimaxWord = isClimaxWord
+            self.glyphLayer = glyphLayer
             self.sheenLayer = sheenLayer
             self.surgeLayer = surgeLayer
         }
@@ -891,7 +932,8 @@ final class MoonlightBloomRenderer {
             climaxAtMs: Double,
             slideDirection: Int,
             lite: Bool,
-            lens: Bool
+            lens: Bool,
+            tint: MoonlightTint? = nil
         ) {
             self.lens = lens
             self.stageWidth = stageW
@@ -957,7 +999,8 @@ final class MoonlightBloomRenderer {
                     backingScale: backingScale,
                     isClimaxWord: isClimaxWord,
                     lite: lite,
-                    dropletCount: droplets
+                    dropletCount: droplets,
+                    tint: tint
                 )
                 let initX = rowX[item.row] + item.x
                 let initY = top + (Double(item.row) * rowHeight)
@@ -1027,7 +1070,8 @@ final class MoonlightBloomRenderer {
             backingScale: Double,
             isClimaxWord: Bool,
             lite: Bool,
-            dropletCount: Int
+            dropletCount: Int,
+            tint: MoonlightTint?
         ) -> Word {
             let f = Self.font(size: fontSize)
             let pad = max(28.0, fontSize * 0.45)
@@ -1054,7 +1098,8 @@ final class MoonlightBloomRenderer {
                 padY: pad + textTopOffset,
                 scale: max(1.0, backingScale * 0.6),
                 blurRadius: min(60.0, max(12.0, fontSize * 0.42)),
-                isSurge: true
+                isSurge: true,
+                tint: tint
             ) {
                 let sl = CALayer()
                 sl.frame = wordLayer.bounds
@@ -1076,7 +1121,8 @@ final class MoonlightBloomRenderer {
                 padY: pad + textTopOffset,
                 scale: renderScale,
                 blurRadius: 24.0,
-                isSurge: false
+                isSurge: false,
+                tint: tint
             ) {
                 glyphLayer.contents = cg
                 glyphLayer.contentsScale = CGFloat(renderScale)
@@ -1124,6 +1170,13 @@ final class MoonlightBloomRenderer {
                 row: row,
                 rowHeight: rowHeight,
                 pad: pad,
+                boxW: boxW,
+                boxH: boxH,
+                textTopOffset: textTopOffset,
+                renderScale: renderScale,
+                backingScale: backingScale,
+                isClimaxWord: isClimaxWord,
+                glyphLayer: glyphLayer,
                 sheenLayer: sheenLayer,
                 surgeLayer: surgeLayer
             )
@@ -1187,6 +1240,41 @@ final class MoonlightBloomRenderer {
             return path
         }
 
+        func applyTint(_ tint: MoonlightTint?) {
+            let f = Self.font(size: fontSize)
+            for w in words {
+                if let cg = bakeWordBitmap(
+                    text: w.text,
+                    font: f,
+                    boxW: w.boxW,
+                    boxH: w.boxH,
+                    padX: w.pad,
+                    padY: w.pad + w.textTopOffset,
+                    scale: w.renderScale,
+                    blurRadius: 24.0,
+                    isSurge: false,
+                    tint: tint
+                ) {
+                    w.glyphLayer.contents = cg
+                }
+                if w.isClimaxWord, let sl = w.surgeLayer,
+                   let surgeCG = bakeWordBitmap(
+                        text: w.text,
+                        font: f,
+                        boxW: w.boxW,
+                        boxH: w.boxH,
+                        padX: w.pad,
+                        padY: w.pad + w.textTopOffset,
+                        scale: max(1.0, w.backingScale * 0.6),
+                        blurRadius: min(60.0, max(12.0, fontSize * 0.42)),
+                        isSurge: true,
+                        tint: tint
+                   ) {
+                    sl.contents = surgeCG
+                }
+            }
+        }
+
         private func bakeWordBitmap(
             text: String,
             font: NSFont,
@@ -1196,7 +1284,8 @@ final class MoonlightBloomRenderer {
             padY: Double,
             scale: Double,
             blurRadius: Double,
-            isSurge: Bool
+            isSurge: Bool,
+            tint: MoonlightTint?
         ) -> CGImage? {
             let pxW = max(4, Int(ceil(boxW * scale)))
             let pxH = max(4, Int(ceil(boxH * scale)))
@@ -1220,9 +1309,13 @@ final class MoonlightBloomRenderer {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = nsCtx
 
+            let textColor = tint?.textColor ?? .white
+            let innerGlowColor = tint?.innerGlowColor ?? NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
+            let outerGlowColor = tint?.outerGlowColor ?? .white
+
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.white
+                .foregroundColor: isSurge ? outerGlowColor : textColor
             ]
             let pt = NSPoint(x: padX, y: padY)
 
@@ -1232,15 +1325,15 @@ final class MoonlightBloomRenderer {
                 (text as NSString).draw(at: pt, withAttributes: attrs)
                 ctx.restoreGState()
             } else {
-                // Wide soft white bloom pass
+                // Wide soft bloom pass
                 ctx.saveGState()
-                ctx.setShadow(offset: .zero, blur: CGFloat(blurRadius), color: NSColor.white.withAlphaComponent(0.60).cgColor)
+                ctx.setShadow(offset: .zero, blur: CGFloat(blurRadius), color: outerGlowColor.withAlphaComponent(0.60).cgColor)
                 (text as NSString).draw(at: pt, withAttributes: attrs)
                 ctx.restoreGState()
 
-                // Tight silver inner glow pass
+                // Tight inner glow pass
                 ctx.saveGState()
-                ctx.setShadow(offset: .zero, blur: 9.0, color: NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 0.55).cgColor)
+                ctx.setShadow(offset: .zero, blur: 9.0, color: innerGlowColor.withAlphaComponent(0.55).cgColor)
                 (text as NSString).draw(at: pt, withAttributes: attrs)
                 ctx.restoreGState()
             }

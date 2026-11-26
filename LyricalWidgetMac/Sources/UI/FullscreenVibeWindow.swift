@@ -6,6 +6,7 @@ class HoverTrackingView: FlippedView {
     var onMouseEntered: (() -> Void)?
     var onMouseExited: (() -> Void)?
     var onScrollWheel: ((NSEvent) -> Void)?
+    private(set) var isMouseOver = false
     private var trackingAreaRef: NSTrackingArea?
 
     override func updateTrackingAreas() {
@@ -16,8 +17,14 @@ class HoverTrackingView: FlippedView {
         trackingAreaRef = area
     }
 
-    override func mouseEntered(with event: NSEvent) { onMouseEntered?() }
-    override func mouseExited(with event: NSEvent) { onMouseExited?() }
+    override func mouseEntered(with event: NSEvent) {
+        isMouseOver = true
+        onMouseEntered?()
+    }
+    override func mouseExited(with event: NSEvent) {
+        isMouseOver = false
+        onMouseExited?()
+    }
     override func scrollWheel(with event: NSEvent) {
         if let handler = onScrollWheel {
             handler(event)
@@ -369,6 +376,12 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
     private var pacingShownForKinetic = false
     private var pacingRun = 0
 
+    // Performance GPU Notice (shown once per session until permanently dismissed)
+    private static var gpuNoticeShownThisSession = false
+    private let gpuNoticeView = HoverTrackingView()
+    private var gpuNoticeTimer: Timer?
+    private var gpuNoticeLeaving = false
+
     // Ambient Idle Stage (1.5s pause clock + dust)
     private let ambientHost = HoverTrackingView()
     private let ambientGlowLayer = CAGradientLayer()
@@ -505,8 +518,9 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
             setInstrumentalMode(true)
         }
 
-        let startKinetic = settings.fullscreenLayoutMode.caseInsensitiveCompare("Kinetic") == .orderedSame ||
-            (settings.isMoonlightBloom && kineticPreset == "MoonlightBloom")
+        let startKinetic = settings.restoreVibeLayout
+            ? settings.fullscreenLayoutMode.caseInsensitiveCompare("Kinetic") == .orderedSame
+            : (settings.isMoonlightBloom && kineticPreset == "MoonlightBloom")
         applyLayoutMode(isKinetic: startKinetic)
 
         if settings.vibeIsFullscreen {
@@ -574,6 +588,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         startRenderLoop()
         audioBeatService.updateState(isPlaying: mediaService.isPlaying, isGamingMode: false, isAudioReactiveEnabled: isAudioReactiveEnabled)
         showTopChrome()
+        scheduleGpuNotice()
     }
 
     // MARK: - NSWindowDelegate & Responsive Layout
@@ -749,6 +764,44 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         }
     }
 
+    /// Synchronizes an open Vibe window with a newly loaded preset.
+    func applyPreset(_ state: WidgetState) {
+        setKineticVibe(settings.fullscreenKineticVibe)
+        spotlightFogRenderer?.setBackdropMode(settings.spotlightBackdropMode)
+        isAudioReactiveEnabled = settings.audioReactiveGlow
+        setButtonTitle(btnToggleAudioReactive, isAudioReactiveEnabled ? "Audio Reactive: ON" : "Audio Reactive: OFF")
+        setButtonTitle(btnToggleThemeLyrics, "Theme Lyrics: \(settings.themeColoredLyrics ? "ON" : "OFF")")
+        setButtonTitle(btnTogglePosterDim, "Dim Cover: \(settings.posterDimMode ? "ON" : "OFF")")
+        setButtonTitle(btnToggleSpotlightBackdrop, "Backdrop: \(settings.spotlightBackdropMode == "FluidColor" ? "Color" : "HD")")
+        layoutDirector.isPosterDimMode = settings.posterDimMode
+        applyThemeToMoonlight()
+
+        let kinetic = state.vibeLayoutMode == "Kinetic"
+        if let presetName = state.vibeKineticPreset {
+            setActiveKineticPreset(AppSettings.normalizeKineticPreset(presetName))
+        }
+        applyLayoutMode(isKinetic: kinetic)
+        applyFisheye()
+        setButtonTitle(btnToggleFisheye, "Fisheye: \(settings.moonlightFisheyeEnabled ? "ON" : "OFF")")
+
+        if let dev = state.vibeMonitor, currentMonitor()?.deviceName != dev {
+            moveToMonitor(dev)
+        }
+        if state.vibeFullscreen == true && !isFullscreen {
+            enterFullscreen()
+        } else if state.vibeFullscreen == false && isFullscreen {
+            exitFullscreen()
+        }
+        if !isFullscreen {
+            if state.vibeWindowState == "Maximized" && !isZoomed {
+                onWinMaximizeClicked()
+            } else if state.vibeWindowState != "Maximized" && isZoomed {
+                onWinMaximizeClicked()
+            }
+        }
+        updateWindowControls()
+    }
+
     func updateTrackFromMainWindow(_ track: TrackInfo) {
         handleTrackChanged(track)
     }
@@ -812,6 +865,19 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         setButtonTitle(btnToggleThemeLyrics, "Theme Lyrics: \(enabled ? "ON" : "OFF")")
         themedColors = Self.computeLyricColors(palette: currentPalette, enabled: enabled)
         FluidLyricWaveHelper.applyLyricColors(visuals: vibeVisuals, colors: themedColors, isGamingMode: false)
+        applyThemeToMoonlight()
+    }
+
+    private func applyThemeToMoonlight() {
+        let tint = settings.themeColoredLyrics ? MoonlightTint.fromPalette(currentPalette) : nil
+        moonlightRenderer?.setTint(tint)
+        let haloColor = tint?.outerGlowColor ?? .white
+        moonlightGlowLayer.colors = [
+            haloColor.withAlphaComponent(0.14).cgColor,
+            haloColor.withAlphaComponent(0.07).cgColor,
+            haloColor.withAlphaComponent(0.02).cgColor,
+            NSColor.clear.cgColor
+        ]
     }
 
     private static func computeLyricColors(palette: VibePalette, enabled: Bool) -> ThemedLyricColors {
@@ -961,9 +1027,10 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         // Intro Hero Card
         buildIntroHeroCard(size: size)
 
-        // Layer 5: Kinetic Corner Badge + Dynamic Word Pacing Pill
+        // Layer 5: Kinetic Corner Badge + Dynamic Word Pacing Pill + GPU Performance Notice
         buildKineticCornerBadge(size: size)
         buildPacingPill(size: size)
+        buildGpuNotice(size: size)
 
         // Layer 6: Ambient Idle Stage (above media/lyrics, below top chrome)
         buildAmbientHost(size: size)
@@ -1308,6 +1375,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         pacingPill.layer?.addSublayer(pacingProgressLayer)
 
         relayoutPacingPill(windowWidth: size.width, windowHeight: size.height)
+        relayoutGpuNotice(windowWidth: size.width, windowHeight: size.height)
 
         let click = NSClickGestureRecognizer(target: self, action: #selector(onPacingPillClicked))
         pacingPill.addGestureRecognizer(click)
@@ -1504,6 +1572,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         kineticCornerBadge.frame = CGRect(x: 36, y: size.height - 96, width: 272, height: 64)
 
         relayoutPacingPill(windowWidth: size.width, windowHeight: size.height)
+        relayoutGpuNotice(windowWidth: size.width, windowHeight: size.height)
 
         ambientHost.frame = rootView.bounds
         updateAmbientLayout(width: Double(size.width), height: Double(size.height))
@@ -2045,6 +2114,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         currentPalette = palette
         themedColors = Self.computeLyricColors(palette: palette, enabled: settings.themeColoredLyrics)
         FluidLyricWaveHelper.applyLyricColors(visuals: vibeVisuals, colors: themedColors, isGamingMode: false)
+        applyThemeToMoonlight()
         spotlightFogRenderer?.updatePalette(palette)
         liveCodeRenderer?.updatePalette(palette)
 
@@ -2348,6 +2418,115 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         pacingProgressLayer.removeAllAnimations()
         pacingPill.alphaValue = 0.0
         pacingPill.isHidden = true
+    }
+
+    // MARK: - GPU Performance Notice (v2.5.1)
+
+    private func buildGpuNotice(size: NSSize) {
+        let boxW: CGFloat = 468
+        let boxH: CGFloat = 136
+        gpuNoticeView.frame = CGRect(x: (size.width - boxW) * 0.5, y: (size.height - boxH) * 0.5, width: boxW, height: boxH)
+        gpuNoticeView.wantsLayer = true
+        gpuNoticeView.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 0.95).cgColor
+        gpuNoticeView.layer?.cornerRadius = 18
+        gpuNoticeView.layer?.borderWidth = 1
+        gpuNoticeView.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
+        gpuNoticeView.isHidden = true
+        gpuNoticeView.alphaValue = 0.0
+
+        let sheen = CAGradientLayer()
+        sheen.frame = CGRect(x: 22, y: 0, width: boxW - 44, height: 1.5)
+        sheen.colors = [NSColor.clear.cgColor, NSColor.white.withAlphaComponent(0.32).cgColor, NSColor.clear.cgColor]
+        sheen.startPoint = CGPoint(x: 0, y: 0.5); sheen.endPoint = CGPoint(x: 1, y: 0.5)
+        gpuNoticeView.layer?.addSublayer(sheen)
+
+        let title = NSTextField(labelWithString: "Performance Notice — GPU Accelerated Mode")
+        title.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        title.textColor = NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
+        title.frame = CGRect(x: 20, y: 14, width: boxW - 40, height: 18)
+        gpuNoticeView.addSubview(title)
+
+        let body = NSTextField(wrappingLabelWithString: "Fullscreen Vibe Mode runs real-time 60 FPS GPU shaders and layered visual effects while active. For low-power sessions or heavy gaming, switch back to the lightweight Desktop Widget.")
+        body.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        body.textColor = NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
+        body.isEditable = false; body.isBezeled = false; body.drawsBackground = false
+        body.frame = CGRect(x: 20, y: 38, width: boxW - 40, height: 52)
+        gpuNoticeView.addSubview(body)
+
+        let dontShowBtn = NSButton(frame: CGRect(x: boxW - 210, y: boxH - 38, width: 116, height: 24))
+        stylePillButton(dontShowBtn, title: "Don't show again", action: #selector(onGpuNoticeDontShowClicked))
+        gpuNoticeView.addSubview(dontShowBtn)
+
+        let gotItBtn = NSButton(frame: CGRect(x: boxW - 86, y: boxH - 38, width: 66, height: 24))
+        stylePillButton(gotItBtn, title: "Got it", action: #selector(onGpuNoticeGotItClicked))
+        gpuNoticeView.addSubview(gotItBtn)
+
+        let clickRec = NSClickGestureRecognizer(target: self, action: #selector(onGpuNoticeGotItClicked))
+        gpuNoticeView.addGestureRecognizer(clickRec)
+        gpuNoticeView.onMouseExited = { [weak self] in
+            guard let self else { return }
+            if !self.gpuNoticeView.isHidden && self.gpuNoticeTimer == nil {
+                self.hideGpuNotice()
+            }
+        }
+        rootView.addSubview(gpuNoticeView)
+    }
+
+    private func relayoutGpuNotice(windowWidth: CGFloat, windowHeight: CGFloat) {
+        let w = min(468.0, max(300.0, windowWidth - 48.0))
+        let h: CGFloat = 136.0
+        gpuNoticeView.frame = CGRect(x: (windowWidth - w) * 0.5, y: (windowHeight - h) * 0.5, width: w, height: h)
+    }
+
+    private func scheduleGpuNotice() {
+        guard !settings.dismissedVibeGpuNotice, !Self.gpuNoticeShownThisSession else { return }
+        Self.gpuNoticeShownThisSession = true
+        gpuNoticeTimer?.invalidate()
+        gpuNoticeTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
+            guard let self, !self.isClosingWindow else { return }
+            self.showGpuNotice()
+        }
+    }
+
+    private func showGpuNotice() {
+        gpuNoticeView.isHidden = false
+        gpuNoticeLeaving = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.32
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            gpuNoticeView.animator().alphaValue = 1.0
+        }
+        gpuNoticeTimer?.invalidate()
+        gpuNoticeTimer = Timer.scheduledTimer(withTimeInterval: 12.0, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.gpuNoticeTimer = nil
+            if !self.gpuNoticeView.isMouseOver {
+                self.hideGpuNotice()
+            }
+        }
+    }
+
+    private func hideGpuNotice() {
+        gpuNoticeTimer?.invalidate()
+        gpuNoticeTimer = nil
+        guard !gpuNoticeLeaving, !gpuNoticeView.isHidden else { return }
+        gpuNoticeLeaving = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.26
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            gpuNoticeView.animator().alphaValue = 0.0
+        }, completionHandler: { [weak self] in
+            self?.gpuNoticeView.isHidden = true
+            self?.gpuNoticeLeaving = false
+        })
+    }
+
+    @objc private func onGpuNoticeGotItClicked() { hideGpuNotice() }
+
+    @objc private func onGpuNoticeDontShowClicked() {
+        settings.dismissedVibeGpuNotice = true
+        SettingsService.save(settings)
+        hideGpuNotice()
     }
 
     // MARK: - 60 FPS Render Loop
@@ -3252,6 +3431,7 @@ final class FullscreenVibeWindow: NSWindow, NSWindowDelegate {
         menuLeaveTimer?.invalidate()
         ambientDelayTimer?.invalidate()
         pacingDismissTimer?.invalidate()
+        gpuNoticeTimer?.invalidate()
         introDismissTimer?.invalidate()
         lyricsFetchTask?.cancel()
         artworkFetchTask?.cancel()

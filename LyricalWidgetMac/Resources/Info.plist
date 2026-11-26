@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>LyricalWidget</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.9headache.LyricalWidget</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>LyricalWidget</string>
+    <key>CFBundleDisplayName</key>
+    <string>LyricalWidget</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.5.1</string>
+    <key>CFBundleVersion</key>
+    <string>2.5.1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>LyricalWidget connects to Spotify, Apple Music, and supported browsers to read the currently playing song, playback position, and media controls.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>LyricalWidget samples system audio energy locally to synchronize album glow and Vibe Mode visuals with the music beat.</string>
+</dict>
+</plist>

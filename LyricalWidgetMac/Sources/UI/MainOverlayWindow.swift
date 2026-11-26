@@ -97,6 +97,11 @@ final class MainOverlayController: NSObject {
     private var lastRenderEffectivePos: TimeInterval = 0
     private var lastDisplayedCurSec = -1
     private var lastDisplayedTotalSec = -1
+    private var shownClockMinute = -1
+    private var isOnboardingActive = false
+    private var pillLeaving = false
+    private var layoutSettleWorkItem: DispatchWorkItem?
+    private var settingsSaveWorkItem: DispatchWorkItem?
 
     // Root views
     private let layoutRoot = FlippedView()
@@ -164,7 +169,23 @@ final class MainOverlayController: NSObject {
     private let sliderAlbumArt = NSSlider(value: 150, minValue: AppSettings.minAlbumArtSize, maxValue: AppSettings.maxAlbumArtSize, target: nil, action: nil)
     private let lblAlbumArt = NSTextField(labelWithString: "150px")
 
-    // Row 5: Vibe Monitors (only shown with 2+ screens)
+    // Row 5 & 6: Presets + Vibe Monitors (only shown with 2+ screens)
+    private let presetsRow = FlippedView()
+    private let presetsScrollHost = FlippedView()
+    private let txtNoPresets = NSTextField(labelWithString: "None")
+    private let btnPresetSaveAs = NSButton()
+    private let presetNamePanel = FlippedView()
+    private let txtPresetName = NSTextField()
+    private let btnPresetSaveConfirm = NSButton()
+    private let btnPresetSaveCancel = NSButton()
+    private var presetButtons: [(button: NSButton, deleteBtn: NSButton, preset: WidgetPreset)] = []
+    private var presetDeleteDisarmTimers: [String: Timer] = [:]
+    private var shownActivePreset: String?
+    private var presetRun = 0
+    private var applyingPreset = false
+
+    private let fullscreenPill = FlippedView()
+
     private let vibeMonitorRow = FlippedView()
     private var vibeMonitorButtons: [(device: String, button: NSButton)] = []
     private var hasMultiMonitorRow = false
@@ -254,7 +275,7 @@ final class MainOverlayController: NSObject {
     private var isDraggingWindow = false
 
     private var currentToolbarHeight: CGFloat {
-        hasMultiMonitorRow ? 174 : 148
+        hasMultiMonitorRow ? 200 : 174
     }
 
     init(settings: AppSettings, mediaService: MacMediaService, lyricsService: LyricsWaterfallService, audioBeatService: AudioBeatService) {
@@ -387,10 +408,13 @@ final class MainOverlayController: NSObject {
         cardBorder.layer?.addSublayer(glassBorderGradient)
 
         buildSnapGuides()
+        buildFullscreenDiscoveryPill()
         resizeGrip.onResizeDelta = { [weak self] dx, dy in
             self?.handleResizeDelta(dx: dx, dy: dy)
         }
         resizeGrip.onResizeEnded = { [weak self] in
+            self?.layoutSettleWorkItem?.cancel()
+            self?.computeStaticLineLayouts()
             self?.saveCurrentBounds()
         }
         layoutRoot.addSubview(resizeGrip)
@@ -573,10 +597,50 @@ final class MainOverlayController: NSObject {
             unlockToolbar.addSubview($0)
         }
 
-        // Row 5: Vibe Monitors (dynamically populated)
+        // Row 5: Presets
+        presetsRow.wantsLayer = true
+        presetsRow.frame = CGRect(x: 10, y: 144, width: 610, height: 22)
+        let lblPresets = makeMicroLabel("Presets:")
+        lblPresets.frame = CGRect(x: 0, y: 4, width: 52, height: 14)
+        presetsRow.addSubview(lblPresets)
+
+        txtNoPresets.font = NSFont.systemFont(ofSize: 10, weight: .regular)
+        txtNoPresets.textColor = NSColor(srgbRed: 0x71 / 255.0, green: 0x71 / 255.0, blue: 0x7A / 255.0, alpha: 1.0)
+        txtNoPresets.frame = CGRect(x: 54, y: 4, width: 48, height: 14)
+        presetsRow.addSubview(txtNoPresets)
+
+        presetsScrollHost.wantsLayer = true
+        presetsScrollHost.frame = CGRect(x: 54, y: 0, width: 416, height: 22)
+        presetsRow.addSubview(presetsScrollHost)
+
+        styleToolbarPill(btnPresetSaveAs, title: "+ Save", action: #selector(onPresetSaveAsClicked))
+        btnPresetSaveAs.frame = CGRect(x: 474, y: 1, width: 56, height: 20)
+        presetsRow.addSubview(btnPresetSaveAs)
+
+        presetNamePanel.wantsLayer = true
+        presetNamePanel.isHidden = true
+        presetNamePanel.frame = CGRect(x: 474, y: 0, width: 136, height: 22)
+        txtPresetName.font = NSFont.systemFont(ofSize: 10)
+        txtPresetName.placeholderString = "Name"
+        txtPresetName.target = self
+        txtPresetName.action = #selector(onPresetSaveConfirmClicked)
+        txtPresetName.frame = CGRect(x: 0, y: 1, width: 70, height: 20)
+        presetNamePanel.addSubview(txtPresetName)
+
+        styleToolbarPill(btnPresetSaveConfirm, title: "Save", action: #selector(onPresetSaveConfirmClicked))
+        btnPresetSaveConfirm.frame = CGRect(x: 73, y: 1, width: 40, height: 20)
+        presetNamePanel.addSubview(btnPresetSaveConfirm)
+
+        styleToolbarPill(btnPresetSaveCancel, title: "✕", action: #selector(onPresetSaveCancelClicked))
+        btnPresetSaveCancel.frame = CGRect(x: 115, y: 1, width: 20, height: 20)
+        presetNamePanel.addSubview(btnPresetSaveCancel)
+        presetsRow.addSubview(presetNamePanel)
+        unlockToolbar.addSubview(presetsRow)
+
+        // Row 6: Vibe Monitors (dynamically populated)
         vibeMonitorRow.wantsLayer = true
         vibeMonitorRow.isHidden = true
-        vibeMonitorRow.frame = CGRect(x: 10, y: 144, width: 610, height: 22)
+        vibeMonitorRow.frame = CGRect(x: 10, y: 170, width: 610, height: 22)
         unlockToolbar.addSubview(vibeMonitorRow)
         _ = width
     }
@@ -911,6 +975,9 @@ final class MainOverlayController: NSObject {
         snapGuideCenterX.frame = CGRect(x: margin + cardW * 0.5, y: cardTop, width: 1, height: cardH)
         snapGuideCenterY.frame = CGRect(x: margin, y: cardTop + cardH * 0.5, width: cardW, height: 1)
         resizeGrip.frame = CGRect(x: sz.width - 26, y: sz.height - 26, width: 14, height: 14)
+
+        let pillW = min(286.0, max(210.0, cardW - 24.0))
+        fullscreenPill.frame = CGRect(x: margin + (cardW - pillW) * 0.5, y: cardTop + cardH - 36, width: pillW, height: 28)
     }
 
     private func updateGlassSpecularBorder() {
@@ -1017,7 +1084,17 @@ final class MainOverlayController: NSObject {
         fr.origin.y -= dh // keep top-left pinned!
         panel.setFrame(fr, display: true)
         relayoutAll()
-        computeStaticLineLayouts()
+        scheduleLayoutRefresh()
+    }
+
+    private func scheduleLayoutRefresh() {
+        layoutSettleWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isClosing else { return }
+            self.computeStaticLineLayouts()
+        }
+        layoutSettleWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
     }
 
     private func hideAllSnapGuides() {
@@ -1033,6 +1110,22 @@ final class MainOverlayController: NSObject {
         isManuallyHidden = settings.isHidden
         isAutoHidden = false
 
+        placeWidgetOnConnectedDisplay()
+        syncControlsToSettings()
+
+        refreshVibeMonitors()
+        refreshPresetsUI()
+        applyAlbumArtSize()
+        applyGamingMode(settings.gamingMode)
+        applyLockState(isLocked)
+        applyDisplayModeAndTheme()
+
+        if isManuallyHidden {
+            panel.orderOut(nil)
+        }
+    }
+
+    private func syncControlsToSettings() {
         sliderFontSize.doubleValue = settings.fontSize
         lblFontSize.stringValue = String(format: "%.0fpx", settings.fontSize)
 
@@ -1055,16 +1148,25 @@ final class MainOverlayController: NSObject {
         chkTrackBanner.state = settings.showTrackSwitchBanner ? .on : .off
         chkGamingMode.state = settings.gamingMode ? .on : .off
         chkEcoFps.state = settings.fpsCap <= 30 ? .on : .off
+    }
 
-        refreshVibeMonitors()
-        applyAlbumArtSize()
-        applyGamingMode(settings.gamingMode)
-        applyLockState(isLocked)
-        applyDisplayModeAndTheme()
-
-        if isManuallyHidden {
-            panel.orderOut(nil)
+    private func placeWidgetOnConnectedDisplay() {
+        let w = max(320.0, settings.width)
+        let h = max(160.0, settings.height)
+        guard settings.hasCustomPosition else { return }
+        let saved = Self.macRectFromTopDown(left: settings.left, top: settings.top, width: w, height: h)
+        let onScreen = NSScreen.screens.contains { screen in
+            let vis = screen.visibleFrame.intersection(saved)
+            return !vis.isNull && vis.width >= 48 && vis.height >= 32
         }
+        if onScreen {
+            panel.setFrame(saved, display: false)
+        } else if let vis = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            let clampedX = min(max(saved.origin.x, vis.minX), max(vis.minX, vis.maxX - w))
+            let clampedY = min(max(saved.origin.y, vis.minY), max(vis.minY, vis.maxY - h))
+            panel.setFrame(NSRect(x: clampedX, y: clampedY, width: w, height: h), display: false)
+        }
+        relayoutAll()
     }
 
     func showAfterWelcome(centerIfNeeded: Bool) {
@@ -1084,16 +1186,19 @@ final class MainOverlayController: NSObject {
         panel.alphaValue = 0
         if !isManuallyHidden && !isFullscreenActive {
             panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.30
                 panel.animator().alphaValue = 1.0
-            }
+            }, completionHandler: { [weak self] in
+                self?.updateFullscreenPill()
+            })
         }
+        updateFullscreenPill()
         ensureRenderingStarted()
     }
 
-    private func saveCurrentBounds() {
-        guard !isClosing else { return }
+    private func saveCurrentBounds(debounced: Bool = false) {
+        guard !isClosing, !applyingPreset else { return }
         let fr = panel.frame
         let topDown = Self.topDownOrigin(fromMacRect: fr)
         settings.left = topDown.left
@@ -1103,6 +1208,27 @@ final class MainOverlayController: NSObject {
         settings.isLocked = isLocked
         settings.isHidden = isManuallyHidden
         settings.hasCustomPosition = true
+        updatePresetHighlight()
+        if debounced {
+            scheduleSettingsSave()
+        } else {
+            flushSettingsSave()
+        }
+    }
+
+    private func scheduleSettingsSave() {
+        settingsSaveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isClosing else { return }
+            SettingsService.save(self.settings)
+        }
+        settingsSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    private func flushSettingsSave() {
+        settingsSaveWorkItem?.cancel()
+        settingsSaveWorkItem = nil
         SettingsService.save(settings)
     }
 
@@ -1366,6 +1492,10 @@ final class MainOverlayController: NSObject {
             : .defaultWhite()
         FluidLyricWaveHelper.applyLyricColors(visuals: lyricsOnlyVisuals, colors: currentThemedColors, isGamingMode: settings.gamingMode)
         FluidLyricWaveHelper.applyLyricColors(visuals: sideLyricsVisuals, colors: currentThemedColors, isGamingMode: settings.gamingMode)
+
+        let tint = settings.themeColoredLyrics ? MoonlightTint.fromPalette(palette) : nil
+        lyricsOnlyMoonlight?.setTint(tint)
+        sideMoonlight?.setTint(tint)
     }
 
     private func crossfadeBackdrop(_ newBackdrop: NSImage) {
@@ -1479,7 +1609,7 @@ final class MainOverlayController: NSObject {
     private func ensureRenderingStarted() {
         guard !isClosing, renderTimer == nil else { return }
         lastFrameTimestamp = ProcessInfo.processInfo.systemUptime
-        let fps = Double(settings.fpsCap <= 30 ? 30 : 60)
+        let fps = Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode))
         let timer = Timer(timeInterval: 1.0 / fps, repeats: true) { [weak self] _ in
             self?.onRenderTick()
         }
@@ -1503,7 +1633,8 @@ final class MainOverlayController: NSObject {
         let now = ProcessInfo.processInfo.systemUptime
         var dt = now - lastFrameTimestamp
         lastFrameTimestamp = now
-        if dt <= 0 { dt = 1.0 / Double(settings.fpsCap) }
+        let targetFps = Double(AppSettings.effectiveWidgetFps(fpsCap: settings.fpsCap, gamingMode: settings.gamingMode))
+        if dt <= 0 { dt = 1.0 / targetFps }
 
         if isAutoHidden && showsIdleClockWhenHidden {
             updateClockTime(dt: dt)
@@ -1855,6 +1986,7 @@ final class MainOverlayController: NSObject {
     func setAnimationStyle(_ style: String) {
         let norm = AppSettings.normalizeAnimationStyle(style)
         let wasMoonlight = settings.isMoonlightBloom
+        settings.restoreVibeLayout = false
         settings.animationStyle = norm
         statusBarService?.updateAnimationStyleState(norm)
 
@@ -2121,6 +2253,7 @@ final class MainOverlayController: NSObject {
         chkThemeLyrics.state = enabled ? .on : .off
         statusBarService?.updateThemeColoredLyricsState(enabled)
         SettingsService.save(settings)
+        updatePresetHighlight()
         applyThemedLyricColors(currentPalette)
         vibeWindow?.setThemeColoredLyrics(enabled)
     }
@@ -2130,6 +2263,7 @@ final class MainOverlayController: NSObject {
         statusBarService?.updateAudioReactiveGlowState(enabled)
         chkAudioReactive.state = enabled ? .on : .off
         SettingsService.save(settings)
+        updatePresetHighlight()
         audioBeatService.updateState(isPlaying: mediaService.isPlaying, isGamingMode: settings.gamingMode, isAudioReactiveEnabled: enabled)
     }
 
@@ -2137,6 +2271,7 @@ final class MainOverlayController: NSObject {
         settings.gamingMode = enabled
         statusBarService?.updateGamingModeState(enabled)
         chkGamingMode.state = enabled ? .on : .off
+        updateFullscreenPill()
         audioBeatService.updateState(isPlaying: mediaService.isPlaying, isGamingMode: enabled, isAudioReactiveEnabled: settings.audioReactiveGlow)
 
         let auraOp: Float = enabled ? 0.0 : 0.55
@@ -2153,6 +2288,7 @@ final class MainOverlayController: NSObject {
                 }
             }
         }
+        stopRenderingLoop()
         ensureRenderingStarted()
         saveCurrentBounds()
     }
@@ -2166,11 +2302,16 @@ final class MainOverlayController: NSObject {
         saveCurrentBounds()
     }
 
+    private var usesMoonlightCard: Bool {
+        settings.isMoonlightBloom && settings.backgroundStyle == "Glass"
+    }
+
     private func applyDisplayModeAndTheme() {
         let mode = settings.displayMode
         let bg = settings.backgroundStyle
         let hasLyrics = currentLyrics.hasSyncedLyrics
         let moonlight = settings.isMoonlightBloom
+        let moonlightCard = usesMoonlightCard
 
         updateToolbarButtons()
 
@@ -2179,19 +2320,19 @@ final class MainOverlayController: NSObject {
             return
         }
 
-        moonlightBackdrop.isHidden = !moonlight
+        moonlightBackdrop.isHidden = !moonlightCard
         lyricsOnlyMoonlightStage.isHidden = !moonlight
         sideMoonlightStage.isHidden = !moonlight
         lyricsOnlyViewport.canvasView.isHidden = moonlight
         sideLyricsViewport.canvasView.isHidden = moonlight
 
-        if moonlight {
+        if moonlightCard {
             cardBorder.layer?.backgroundColor = NSColor.clear.cgColor
             glassBackgroundContainer.isHidden = true
             glassBorderGradient.isHidden = true
             cardBorder.layer?.borderWidth = 1.0
             cardBorder.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        } else if bg == "Glass" {
+        } else if bg == "Glass" && !moonlight {
             cardBorder.layer?.backgroundColor = NSColor(srgbRed: 0x0A / 255.0, green: 0x0C / 255.0, blue: 0x12 / 255.0, alpha: 0xDD / 255.0).cgColor
             glassBackgroundContainer.isHidden = false
             updateGlassSpecularBorder()
@@ -2403,14 +2544,28 @@ final class MainOverlayController: NSObject {
         applyDisplayModeAndTheme()
     }
 
+    private func anyClockSlotRolling() -> Bool {
+        clockSlots.contains { $0.isRolling }
+    }
+
     private func updateClockTime(dt: Double, forceUpdate: Bool = false) {
         let now = Date()
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let minuteKey = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        let newMinute = minuteKey != shownClockMinute
+        if !newMinute && !forceUpdate && !anyClockSlotRolling() {
+            return
+        }
+        shownClockMinute = minuteKey
+
         let tf = DateFormatter()
         tf.dateFormat = "HHmm"
         let timeStr = Array(tf.string(from: now))
-        let df = DateFormatter()
-        df.dateFormat = "EEEE, MMMM d"
-        idleClockDateText.stringValue = df.string(from: now)
+        if newMinute || forceUpdate {
+            let df = DateFormatter()
+            df.dateFormat = "EEEE, MMMM d"
+            idleClockDateText.stringValue = df.string(from: now)
+        }
 
         guard timeStr.count == 4, clockSlots.count == 4 else { return }
         for i in 0..<4 {
@@ -2472,12 +2627,14 @@ final class MainOverlayController: NSObject {
         unlockToolbar.isHidden = locked
         resizeGrip.isHidden = locked
         if locked {
+            endPresetNaming()
             hideAllSnapGuides()
             showMediaControls(false)
         }
         relayoutAll()
         computeStaticLineLayouts()
         applyDisplayModeAndTheme()
+        updateFullscreenPill()
         statusBarService?.updateLockState(locked)
     }
 
@@ -2532,6 +2689,7 @@ final class MainOverlayController: NSObject {
         )
         vibeWindow = vw
         isFullscreenActive = true
+        updateFullscreenPill()
         panel.orderOut(nil)
         stopRenderingLoop()
 
@@ -2546,6 +2704,8 @@ final class MainOverlayController: NSObject {
             self.chkPacingPill.state = self.settings.showKineticPacingPill ? .on : .off
             self.applyGamingMode(self.settings.gamingMode)
             self.applyEffectiveVisibility()
+            self.updateFullscreenPill()
+            self.updatePresetHighlight()
             self.ensureRenderingStarted()
         }
         vw.present()
@@ -2737,11 +2897,283 @@ final class MainOverlayController: NSObject {
     func cleanupAndClose() {
         isClosing = true
         stopRenderingLoop()
+        layoutSettleWorkItem?.cancel()
+        layoutSettleWorkItem = nil
+        presetDeleteDisarmTimers.values.forEach { $0.invalidate() }
+        presetDeleteDisarmTimers.removeAll()
         trackLoadTask?.cancel()
         bannerHideWorkItem?.cancel()
         vibeWindow?.closeVibe()
         saveCurrentBounds()
+        flushSettingsSave()
         panel.close()
+    }
+
+    // MARK: - Presets & Discovery Pill (v2.5.1)
+
+    func setOnboardingActive(_ active: Bool) {
+        isOnboardingActive = active
+        updateFullscreenPill()
+    }
+
+    private func buildFullscreenDiscoveryPill() {
+        fullscreenPill.wantsLayer = true
+        fullscreenPill.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 0.94).cgColor
+        fullscreenPill.layer?.cornerRadius = 14
+        fullscreenPill.layer?.borderWidth = 1
+        fullscreenPill.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        fullscreenPill.isHidden = true
+
+        let prompt = makeMicroLabel("Have you tried Vibe Mode?")
+        prompt.textColor = NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
+        prompt.frame = CGRect(x: 12, y: 7, width: 146, height: 14)
+        fullscreenPill.addSubview(prompt)
+
+        let btnTry = NSButton(frame: CGRect(x: 162, y: 4, width: 82, height: 20))
+        styleToolbarPill(btnTry, title: "Vibe (⌥+F)", action: #selector(onTryFullscreenPillClicked))
+        fullscreenPill.addSubview(btnTry)
+
+        let btnHide = NSButton(frame: CGRect(x: 248, y: 4, width: 22, height: 20))
+        styleToolbarPill(btnHide, title: "✕", action: #selector(onDismissFullscreenPillClicked))
+        fullscreenPill.addSubview(btnHide)
+
+        layoutRoot.addSubview(fullscreenPill)
+    }
+
+    private func updateFullscreenPill() {
+        let shouldShow = settings.hasCompletedOnboarding
+            && !settings.dismissedFullscreenPill
+            && !isOnboardingActive
+            && !pillLeaving
+            && !isLocked
+            && !settings.gamingMode
+            && !isClosing
+            && !isFullscreenActive
+            && panel.isVisible
+            && !isManuallyHidden
+        if shouldShow == !fullscreenPill.isHidden { return }
+        fullscreenPill.alphaValue = 1.0
+        fullscreenPill.isHidden = !shouldShow
+    }
+
+    @objc private func onTryFullscreenPillClicked() {
+        dismissFullscreenPill { [weak self] in
+            guard let self, !self.isFullscreenActive else { return }
+            self.toggleFullscreenVibe()
+        }
+    }
+
+    @objc private func onDismissFullscreenPillClicked() {
+        dismissFullscreenPill(nil)
+    }
+
+    private func dismissFullscreenPill(_ then: (() -> Void)?) {
+        guard !pillLeaving else { return }
+        settings.dismissedFullscreenPill = true
+        SettingsService.save(settings)
+        pillLeaving = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            fullscreenPill.animator().alphaValue = 0.0
+        }, completionHandler: { [weak self] in
+            self?.fullscreenPill.isHidden = true
+            self?.pillLeaving = false
+            then?()
+        })
+    }
+
+    func refreshPresetsUI() {
+        presetDeleteDisarmTimers.values.forEach { $0.invalidate() }
+        presetDeleteDisarmTimers.removeAll()
+        presetsScrollHost.subviews.forEach { $0.removeFromSuperview() }
+        presetButtons.removeAll()
+
+        var curX: CGFloat = 0
+        let maxHostW = presetsScrollHost.bounds.width
+        for preset in settings.presets {
+            let titleWidth = ceil((preset.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold)]).width)
+            let btnW = max(46, min(110, titleWidth + 14))
+            let delW: CGFloat = 20
+            if curX + btnW + delW > maxHostW { break }
+
+            let btn = NSButton(frame: CGRect(x: curX, y: 1, width: btnW, height: 20))
+            styleToolbarPill(btn, title: preset.name, action: #selector(onPresetPillClicked(_:)))
+            btn.identifier = NSUserInterfaceItemIdentifier(preset.name)
+            btn.toolTip = "Load preset \"\(preset.name)\""
+            presetsScrollHost.addSubview(btn)
+
+            let delBtn = NSButton(frame: CGRect(x: curX + btnW + 1, y: 1, width: delW, height: 20))
+            styleToolbarPill(delBtn, title: "✕", action: #selector(onPresetDeleteClicked(_:)))
+            delBtn.identifier = NSUserInterfaceItemIdentifier(preset.name)
+            delBtn.toolTip = "Delete \"\(preset.name)\""
+            presetsScrollHost.addSubview(delBtn)
+
+            presetButtons.append((btn, delBtn, preset))
+            curX += btnW + delW + 5
+        }
+
+        txtNoPresets.isHidden = !settings.presets.isEmpty
+        btnPresetSaveAs.toolTip = settings.presets.count >= WidgetPreset.maxUserPresets
+            ? "All preset slots used: save over an existing name to replace or delete one"
+            : "Save current setup as a preset"
+        shownActivePreset = nil
+        updatePresetHighlight(force: true)
+    }
+
+    private func updatePresetHighlight(force: Bool = false) {
+        if applyingPreset { return }
+        let active = settings.presets.first(where: { $0.state.matches(settings) })?.name
+        if !force && active == shownActivePreset { return }
+        shownActivePreset = active
+
+        let activeBg = NSColor.white.withAlphaComponent(0.24).cgColor
+        let defaultBg = NSColor.white.withAlphaComponent(0.10).cgColor
+        let activeBd = NSColor(srgbRed: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD8 / 255.0, alpha: 1.0).cgColor
+        let defaultBd = NSColor.white.withAlphaComponent(0.15).cgColor
+
+        for (btn, _, preset) in presetButtons {
+            let isActive = (active != nil && preset.name == active)
+            btn.layer?.backgroundColor = isActive ? activeBg : defaultBg
+            btn.layer?.borderColor = isActive ? activeBd : defaultBd
+        }
+        statusBarService?.updatePresets(settings.presets.map { $0.name }, active: active)
+    }
+
+    @objc private func onPresetPillClicked(_ sender: NSButton) {
+        if let name = sender.identifier?.rawValue {
+            loadPreset(name)
+        }
+    }
+
+    @objc private func onPresetDeleteClicked(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        if presetDeleteDisarmTimers[name] == nil {
+            sender.attributedTitle = NSAttributedString(
+                string: "?",
+                attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: NSColor.systemRed]
+            )
+            let timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self, weak sender] _ in
+                self?.presetDeleteDisarmTimers.removeValue(forKey: name)
+                sender?.attributedTitle = NSAttributedString(
+                    string: "✕",
+                    attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor(srgbRed: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD8 / 255.0, alpha: 1.0)]
+                )
+            }
+            presetDeleteDisarmTimers[name] = timer
+            return
+        }
+        presetDeleteDisarmTimers[name]?.invalidate()
+        presetDeleteDisarmTimers.removeValue(forKey: name)
+        settings.presets.removeAll { WidgetPreset.sameName($0.name, name) }
+        saveCurrentBounds()
+        refreshPresetsUI()
+    }
+
+    @objc private func onPresetSaveAsClicked() {
+        btnPresetSaveAs.isHidden = true
+        presetNamePanel.isHidden = false
+        let prefill = (shownActivePreset != nil && settings.presets.contains { $0.name == shownActivePreset }) ? (shownActivePreset ?? "") : ""
+        txtPresetName.stringValue = prefill
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(txtPresetName)
+        txtPresetName.selectText(nil)
+    }
+
+    @objc private func onPresetSaveConfirmClicked() {
+        let name = WidgetPreset.cleanName(txtPresetName.stringValue)
+        guard !name.isEmpty else { return }
+        let exists = settings.presets.contains { WidgetPreset.sameName($0.name, name) }
+        guard exists || settings.presets.count < WidgetPreset.maxUserPresets else { return }
+
+        saveCurrentBounds()
+        let preset = WidgetPreset(name: name, state: WidgetState.capture(settings))
+        if let idx = settings.presets.firstIndex(where: { WidgetPreset.sameName($0.name, name) }) {
+            settings.presets[idx] = preset
+        } else {
+            settings.presets.append(preset)
+        }
+        endPresetNaming()
+        saveCurrentBounds()
+        refreshPresetsUI()
+    }
+
+    @objc private func onPresetSaveCancelClicked() {
+        endPresetNaming()
+    }
+
+    private func endPresetNaming() {
+        presetNamePanel.isHidden = true
+        btnPresetSaveAs.isHidden = false
+    }
+
+    func loadPreset(_ name: String) {
+        guard let preset = settings.presets.first(where: { WidgetPreset.sameName($0.name, name) }) else { return }
+        presetRun += 1
+        let myRun = presetRun
+        if isFullscreenActive || !panel.isVisible {
+            applyPresetState(preset.state)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            layoutRoot.animator().alphaValue = 0.0
+        }, completionHandler: { [weak self] in
+            guard let self, myRun == self.presetRun, !self.isClosing else { return }
+            self.applyPresetState(preset.state)
+            DispatchQueue.main.async {
+                guard myRun == self.presetRun else { return }
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.26
+                    self.layoutRoot.animator().alphaValue = 1.0
+                }
+            }
+        })
+    }
+
+    private func applyPresetState(_ state: WidgetState) {
+        applyingPreset = true
+        defer {
+            applyingPreset = false
+            saveCurrentBounds()
+            updatePresetHighlight(force: true)
+        }
+
+        let targetStyle = state.animationStyle ?? settings.animationStyle
+        setAnimationStyle(targetStyle)
+        state.apply(to: settings)
+        if state.vibeLayoutMode != nil { settings.restoreVibeLayout = true }
+        settings.sanitize()
+        let targetForVibe = WidgetState.capture(settings)
+
+        syncControlsToSettings()
+        setThemeColoredLyrics(settings.themeColoredLyrics)
+        setAudioReactiveGlow(settings.audioReactiveGlow)
+        setBrowserMediaBehavior(settings.browserMediaBehavior)
+        placeWidgetOnConnectedDisplay()
+        applyAlbumArtSize()
+
+        currentActiveIndex = -1
+        lastRenderEffectivePos = 0
+        rebuildLyricsViews()
+        applyDisplayModeAndTheme()
+
+        if let vw = vibeWindow {
+            vw.applyPreset(targetForVibe)
+            audioBeatService.updateState(isPlaying: mediaService.isPlaying, isGamingMode: false, isAudioReactiveEnabled: settings.audioReactiveGlow)
+        } else {
+            applyGamingMode(settings.gamingMode)
+            updateAutoHideState(mediaService.isPlaying)
+            ensureRenderingStarted()
+        }
+
+        statusBarService?.updateDisplayModeState(settings.displayMode)
+        statusBarService?.updateBackgroundStyleState(settings.backgroundStyle)
+        statusBarService?.updateAnimationStyleState(settings.animationStyle)
+        statusBarService?.updateAutoHideState(settings.autoHideWhenPaused)
+        statusBarService?.updateIdleClockState(settings.showIdleClock)
+        statusBarService?.updateSubLinesState(settings.showSubLines)
+        statusBarService?.updateTrackBannerState(settings.showTrackSwitchBanner)
+        refreshVibeMonitors()
     }
 
     var hasSyncedLyricsActive: Bool {

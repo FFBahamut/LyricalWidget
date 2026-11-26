@@ -16,11 +16,13 @@ struct VibeWindowBounds: Codable, Equatable {
 }
 
 final class AppSettings: Codable, @unchecked Sendable {
+    static let currentSchemaVersion = 2
     static let moonlightBloomStyle = "Moonlight Bloom"
     static let defaultAlbumArtSize: Double = 150.0
     static let minAlbumArtSize: Double = 36.0
     static let maxAlbumArtSize: Double = 180.0
 
+    var settingsVersion: Int = AppSettings.currentSchemaVersion
     var left: Double = 100
     var top: Double = 100
     var width: Double = 640
@@ -55,6 +57,10 @@ final class AppSettings: Codable, @unchecked Sendable {
 
     // Startup & Onboarding
     var hasSeenWelcome: Bool = false
+    var hasCompletedOnboarding: Bool = false
+    var dismissedFullscreenPill: Bool = false
+    var dismissedVibeGpuNotice: Bool = false
+    var dismissedFisheyeGameModeWarning: Bool = false
     var lastSeenVersion: String?
     var hasCustomPosition: Bool = false
 
@@ -65,10 +71,12 @@ final class AppSettings: Codable, @unchecked Sendable {
 
     // Fullscreen Vibe & Kinetic Typography
     var fullscreenLayoutMode: String = "Split" // "Split", "Kinetic"
+    var restoreVibeLayout: Bool = false // A preset chose the layout; otherwise Vibe follows normal entry
     var fullscreenKineticVibe: String = "Auto" // "Auto", "Calm", "Rap", "Pop"
     var fullscreenKineticPreset: String = "MoonlightBloom" // "MoonlightBloom", "LiveCode", "Editorial", "Poster", "SpotlightFog"
     var showKineticPacingPill: Bool = true
     var moonlightFisheyeEnabled: Bool = false
+    var widgetFisheyeEnabled: Bool = false
     var vibeWindowBounds: VibeWindowBounds?
     var vibeWindowState: String = "Normal" // "Normal", "Maximized"
     var vibeIsFullscreen: Bool = false
@@ -76,6 +84,14 @@ final class AppSettings: Codable, @unchecked Sendable {
     var spotlightBackdropMode: String = "HdArtwork" // "HdArtwork", "FluidColor"
     var fullscreenKineticIcons: Bool = true
     var posterDimMode: Bool = true
+
+    var presets: [WidgetPreset] = []
+
+    /// Gaming Mode caps effective widget render rate at 30 FPS without clobbering the user's saved `fpsCap`.
+    static func effectiveWidgetFps(fpsCap: Int, gamingMode: Bool) -> Int {
+        let base = fpsCap <= 30 ? 30 : 60
+        return gamingMode ? min(base, 30) : base
+    }
 
     static func normalizeAnimationStyle(_ style: String?) -> String {
         if let s = style, s.caseInsensitiveCompare(moonlightBloomStyle) == .orderedSame {
@@ -99,16 +115,20 @@ final class AppSettings: Codable, @unchecked Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case settingsVersion
         case left, top, width, height, isLocked, isHidden, opacity
         case displayMode, backgroundStyle, lyricAlignment, visibleLinesMode, animationStyle
         case themeColoredLyrics, fontSize, syncOffsetMs, moonlightWordLeadMs, autoHideWhenPaused
         case browserMediaBehavior, widgetAlbumArtSize, showTrackSwitchBanner
-        case gamingMode, fpsCap, hasSeenWelcome, lastSeenVersion, hasCustomPosition
+        case gamingMode, fpsCap, hasSeenWelcome, hasCompletedOnboarding
+        case dismissedFullscreenPill, dismissedVibeGpuNotice, dismissedFisheyeGameModeWarning
+        case lastSeenVersion, hasCustomPosition
         case showSubLines, showIdleClock, audioReactiveGlow
-        case fullscreenLayoutMode, fullscreenKineticVibe, fullscreenKineticPreset
-        case showKineticPacingPill, moonlightFisheyeEnabled
+        case fullscreenLayoutMode, restoreVibeLayout, fullscreenKineticVibe, fullscreenKineticPreset
+        case showKineticPacingPill, moonlightFisheyeEnabled, widgetFisheyeEnabled
         case vibeWindowBounds, vibeWindowState, vibeIsFullscreen, preferredVibeMonitor
         case spotlightBackdropMode, fullscreenKineticIcons, posterDimMode
+        case presets
         // Legacy compatibility keys
         case lyricAnimationStyle, animationIntensity
         case idleClockEnabled, audioReactiveEnabled, kineticStyleOverride, kineticPreset
@@ -118,6 +138,7 @@ final class AppSettings: Codable, @unchecked Sendable {
 
     required init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .settingsVersion)
         left = try c.decodeIfPresent(Double.self, forKey: .left) ?? 100
         top = try c.decodeIfPresent(Double.self, forKey: .top) ?? 100
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 640
@@ -155,6 +176,10 @@ final class AppSettings: Codable, @unchecked Sendable {
         fpsCap = try c.decodeIfPresent(Int.self, forKey: .fpsCap) ?? 60
 
         hasSeenWelcome = try c.decodeIfPresent(Bool.self, forKey: .hasSeenWelcome) ?? false
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        dismissedFullscreenPill = try c.decodeIfPresent(Bool.self, forKey: .dismissedFullscreenPill) ?? false
+        dismissedVibeGpuNotice = try c.decodeIfPresent(Bool.self, forKey: .dismissedVibeGpuNotice) ?? false
+        dismissedFisheyeGameModeWarning = try c.decodeIfPresent(Bool.self, forKey: .dismissedFisheyeGameModeWarning) ?? false
         lastSeenVersion = try c.decodeIfPresent(String.self, forKey: .lastSeenVersion)
         hasCustomPosition = try c.decodeIfPresent(Bool.self, forKey: .hasCustomPosition) ?? false
 
@@ -167,6 +192,7 @@ final class AppSettings: Codable, @unchecked Sendable {
             ?? true
 
         fullscreenLayoutMode = try c.decodeIfPresent(String.self, forKey: .fullscreenLayoutMode) ?? "Split"
+        restoreVibeLayout = try c.decodeIfPresent(Bool.self, forKey: .restoreVibeLayout) ?? false
         fullscreenKineticVibe = try c.decodeIfPresent(String.self, forKey: .fullscreenKineticVibe)
             ?? (try c.decodeIfPresent(String.self, forKey: .kineticStyleOverride))
             ?? "Auto"
@@ -175,6 +201,7 @@ final class AppSettings: Codable, @unchecked Sendable {
         fullscreenKineticPreset = Self.normalizeKineticPreset(rawPreset)
         showKineticPacingPill = try c.decodeIfPresent(Bool.self, forKey: .showKineticPacingPill) ?? true
         moonlightFisheyeEnabled = try c.decodeIfPresent(Bool.self, forKey: .moonlightFisheyeEnabled) ?? false
+        widgetFisheyeEnabled = try c.decodeIfPresent(Bool.self, forKey: .widgetFisheyeEnabled) ?? false
         vibeWindowBounds = try c.decodeIfPresent(VibeWindowBounds.self, forKey: .vibeWindowBounds)
         vibeWindowState = try c.decodeIfPresent(String.self, forKey: .vibeWindowState) ?? "Normal"
         vibeIsFullscreen = try c.decodeIfPresent(Bool.self, forKey: .vibeIsFullscreen) ?? false
@@ -182,12 +209,20 @@ final class AppSettings: Codable, @unchecked Sendable {
         spotlightBackdropMode = try c.decodeIfPresent(String.self, forKey: .spotlightBackdropMode) ?? "HdArtwork"
         fullscreenKineticIcons = try c.decodeIfPresent(Bool.self, forKey: .fullscreenKineticIcons) ?? true
         posterDimMode = try c.decodeIfPresent(Bool.self, forKey: .posterDimMode) ?? true
+        presets = (try c.decodeIfPresent([WidgetPreset].self, forKey: .presets)) ?? []
+
+        // Migrate v2.5.0 (schema-less) or earlier payloads forward while preserving all existing user values & timing offsets.
+        if (decodedVersion ?? 1) < Self.currentSchemaVersion {
+            restoreVibeLayout = false
+        }
+        settingsVersion = Self.currentSchemaVersion
 
         sanitize()
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(settingsVersion, forKey: .settingsVersion)
         try c.encode(left, forKey: .left)
         try c.encode(top, forKey: .top)
         try c.encode(width, forKey: .width)
@@ -211,16 +246,22 @@ final class AppSettings: Codable, @unchecked Sendable {
         try c.encode(gamingMode, forKey: .gamingMode)
         try c.encode(fpsCap, forKey: .fpsCap)
         try c.encode(hasSeenWelcome, forKey: .hasSeenWelcome)
+        try c.encode(hasCompletedOnboarding, forKey: .hasCompletedOnboarding)
+        try c.encode(dismissedFullscreenPill, forKey: .dismissedFullscreenPill)
+        try c.encode(dismissedVibeGpuNotice, forKey: .dismissedVibeGpuNotice)
+        try c.encode(dismissedFisheyeGameModeWarning, forKey: .dismissedFisheyeGameModeWarning)
         try c.encodeIfPresent(lastSeenVersion, forKey: .lastSeenVersion)
         try c.encode(hasCustomPosition, forKey: .hasCustomPosition)
         try c.encode(showSubLines, forKey: .showSubLines)
         try c.encode(showIdleClock, forKey: .showIdleClock)
         try c.encode(audioReactiveGlow, forKey: .audioReactiveGlow)
         try c.encode(fullscreenLayoutMode, forKey: .fullscreenLayoutMode)
+        try c.encode(restoreVibeLayout, forKey: .restoreVibeLayout)
         try c.encode(fullscreenKineticVibe, forKey: .fullscreenKineticVibe)
         try c.encode(fullscreenKineticPreset, forKey: .fullscreenKineticPreset)
         try c.encode(showKineticPacingPill, forKey: .showKineticPacingPill)
         try c.encode(moonlightFisheyeEnabled, forKey: .moonlightFisheyeEnabled)
+        try c.encode(widgetFisheyeEnabled, forKey: .widgetFisheyeEnabled)
         try c.encodeIfPresent(vibeWindowBounds, forKey: .vibeWindowBounds)
         try c.encode(vibeWindowState, forKey: .vibeWindowState)
         try c.encode(vibeIsFullscreen, forKey: .vibeIsFullscreen)
@@ -228,6 +269,7 @@ final class AppSettings: Codable, @unchecked Sendable {
         try c.encode(spotlightBackdropMode, forKey: .spotlightBackdropMode)
         try c.encode(fullscreenKineticIcons, forKey: .fullscreenKineticIcons)
         try c.encode(posterDimMode, forKey: .posterDimMode)
+        try c.encode(presets, forKey: .presets)
     }
 
     func sanitize() {
@@ -248,36 +290,39 @@ final class AppSettings: Codable, @unchecked Sendable {
         fullscreenKineticPreset = Self.normalizeKineticPreset(fullscreenKineticPreset)
         if vibeWindowState != "Maximized" { vibeWindowState = "Normal" }
         if spotlightBackdropMode != "FluidColor" { spotlightBackdropMode = "HdArtwork" }
+        presets = WidgetPreset.clean(presets)
     }
 }
 
 enum SettingsService {
     private static let lock = NSLock()
 
-    static func load() -> AppSettings {
+    static func load(from url: URL = AppPaths.settingsFileURL) -> AppSettings {
         lock.lock()
         defer { lock.unlock() }
 
-        let url = AppPaths.settingsFileURL
         guard FileManager.default.fileExists(atPath: url.path) else {
             return AppSettings()
         }
 
         do {
             let data = try Data(contentsOf: url)
-            let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
-            decoded.sanitize()
-            return decoded
+            return try decodeAndMigrate(data: data)
         } catch {
             return AppSettings()
         }
     }
 
-    static func save(_ settings: AppSettings) {
+    static func decodeAndMigrate(data: Data) throws -> AppSettings {
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        decoded.sanitize()
+        return decoded
+    }
+
+    static func save(_ settings: AppSettings, to url: URL = AppPaths.settingsFileURL) {
         lock.lock()
         defer { lock.unlock() }
 
-        let url = AppPaths.settingsFileURL
         let dir = url.deletingLastPathComponent()
         do {
             if !FileManager.default.fileExists(atPath: dir.path) {

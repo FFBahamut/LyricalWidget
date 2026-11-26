@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var statusBarService: StatusBarService?
     private var mainController: MainOverlayController?
     private var welcomeWindow: WelcomeWindow?
+    private var onboardingWindow: OnboardingWindow?
     private var whatsNewWindow: WhatsNewWindow?
     private var appDialogWindow: AppDialogWindow?
     private var updatePromptWindow: UpdatePromptWindow?
@@ -49,30 +50,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         statusBar.updateLockShortcutText(hotkeyService.lockShortcutDisplay)
         controller.updateLockShortcutLabel(hotkeyService.lockShortcutDisplay)
 
-        // Show Welcome Guide (first boot) or Quick Splash (1.6s)
-        let isFirst = !settings.hasSeenWelcome
-        let shouldShowWhatsNew = !isFirst && settings.lastSeenVersion != AppVersionInfo.version
-        let welcome = WelcomeWindow(isFirstBoot: isFirst, isReplay: false) { [weak self] in
-            guard let self = self else { return }
-            if isFirst {
-                self.settings.hasSeenWelcome = true
-            }
-            if self.settings.lastSeenVersion != AppVersionInfo.version {
+        // Show Onboarding (first run or upgrading before v2.5.1 onboarding) or Quick Splash (1.6s)
+        if !settings.hasCompletedOnboarding {
+            let returningUser = settings.hasSeenWelcome
+            controller.setOnboardingActive(true)
+            let onboarding = OnboardingWindow(lockShortcut: hotkeyService.lockShortcutDisplay) { [weak self] completed in
+                guard let self else { return }
+                if completed {
+                    self.settings.hasCompletedOnboarding = true
+                    self.settings.hasSeenWelcome = true
+                }
+                let shouldShowWhatsNew = returningUser && self.settings.lastSeenVersion != AppVersionInfo.version
                 self.settings.lastSeenVersion = AppVersionInfo.version
-            }
-            SettingsService.save(self.settings)
-            self.welcomeWindow = nil
-            self.mainController?.showAfterWelcome(centerIfNeeded: isFirst)
+                SettingsService.save(self.settings)
+                self.onboardingWindow = nil
+                self.mainController?.setOnboardingActive(false)
+                self.mainController?.showAfterWelcome(centerIfNeeded: !self.settings.hasCustomPosition)
 
-            if shouldShowWhatsNew {
-                let win = WhatsNewWindow()
-                self.whatsNewWindow = win
-                NSApp.activate(ignoringOtherApps: true)
-                win.makeKeyAndOrderFront(nil)
+                if shouldShowWhatsNew {
+                    let win = WhatsNewWindow()
+                    self.whatsNewWindow = win
+                    NSApp.activate(ignoringOtherApps: true)
+                    win.makeKeyAndOrderFront(nil)
+                }
             }
+            self.onboardingWindow = onboarding
+            onboarding.present()
+        } else {
+            let shouldShowWhatsNew = settings.lastSeenVersion != AppVersionInfo.version
+            let welcome = WelcomeWindow(isFirstBoot: false, isReplay: false) { [weak self] in
+                guard let self else { return }
+                if self.settings.lastSeenVersion != AppVersionInfo.version {
+                    self.settings.lastSeenVersion = AppVersionInfo.version
+                }
+                SettingsService.save(self.settings)
+                self.welcomeWindow = nil
+                self.mainController?.showAfterWelcome(centerIfNeeded: false)
+
+                if shouldShowWhatsNew {
+                    let win = WhatsNewWindow()
+                    self.whatsNewWindow = win
+                    NSApp.activate(ignoringOtherApps: true)
+                    win.makeKeyAndOrderFront(nil)
+                }
+            }
+            self.welcomeWindow = welcome
+            welcome.presentWithAnimation()
         }
-        self.welcomeWindow = welcome
-        welcome.presentWithAnimation()
 
         mediaService.initialize()
         audioBeatService.updateState(
@@ -121,7 +145,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         sb.onAnimationStyleSelected = { [weak controller] style in controller?.setAnimationStyle(style) }
         sb.onBrowserMediaBehaviorSelected = { [weak controller] behavior in controller?.setBrowserMediaBehavior(behavior) }
         sb.onVibeMonitorSelected = { [weak controller] dev in controller?.setPreferredVibeMonitor(dev) }
+        sb.onPresetSelected = { [weak controller] name in controller?.loadPreset(name) }
         controller.refreshVibeMonitors()
+        controller.refreshPresetsUI()
         sb.onThemeColoredLyricsToggled = { [weak controller] e in controller?.setThemeColoredLyrics(e) }
         sb.onAutoHideToggled = { [weak self, weak controller] e in
             self?.settings.autoHideWhenPaused = e

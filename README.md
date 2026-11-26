@@ -53,9 +53,9 @@ https://github.com/user-attachments/assets/7f95c43a-cab8-44f3-9e3a-1ea7145f7861
 
 * **SMTC sync:** reads playback straight from Windows Media Controls and interpolates to the millisecond. Works with Spotify and other desktop players.
 * **Browser media:** pick the idle clock, synced lyrics, or the full player for YouTube and other browser playback.
-* **Gaming overlay:** click-through lock (`Alt + L`), Gaming Mode, quick-access bars, and **Midnight Bloom**, **Glassify**, or **Transparent** styles tinted by the album art.
+* **Gaming overlay:** click-through lock (`Alt + L` / `⌥ + L` on macOS), Gaming Mode (`30 FPS` cap), quick-access bars, user-saved presets (`v2.5.1`), and **Midnight Bloom**, **Glassify**, or **Transparent** styles tinted by album art.
 * **Resizable album art:** scale the widget cover between `36px` and `180px` (`150px` default) with presets or a live slider and zero corner clipping.
-* **Fullscreen & Windowed Vibe Mode (`v2.5.0`):** runs as a resizable, Windows-Snappable borderless window (`F11` / `Esc` for fullscreen) with multi-monitor selection, **Split Mode**, **Moonlight Bloom** (with optional 60 FPS GPU **Fisheye** lens), **Live Code**, **Spotlight Fog**, **Editorial**, and **Poster** styles.
+* **Fullscreen & Windowed Vibe Mode (`v2.5.1`):** runs as a resizable borderless window (`F11` / `Cmd+Ctrl+F` for fullscreen, `Esc` to exit) with multi-monitor selection, **Split Mode**, album-tinted **Moonlight Bloom** (with optional GPU **Fisheye** lens), **Live Code**, **Spotlight Fog**, **Editorial**, and **Poster** styles, plus an optional dismissible GPU performance notice.
 * **1200×1200 album art:** fetched automatically, with a color backdrop when there is no high-resolution cover.
 * **Ambient Idle clock:** takes over smoothly with subtle particle drift when the music pauses.
 * **Lyric cache:** asks LRCLIB and NetEase in parallel and keeps synced lyrics on disk for 30 days.
@@ -70,12 +70,16 @@ https://github.com/user-attachments/assets/7f95c43a-cab8-44f3-9e3a-1ea7145f7861
    > *The binary is not code-signed, so Windows SmartScreen may warn on first launch. Click **More info → Run anyway**.*
 3. Play a song on Spotify and right-click the system tray icon to switch themes, lock position, or open Vibe Mode.
 
+> **macOS Port (v2.5.1, Non-Commercial):** Native Swift/AppKit macOS port inspired by and crediting [**9headache/LyricalWidget**](https://github.com/9headache/LyricalWidget). Build and run with `bash LyricalWidgetMac/build.sh && open LyricalWidget.app`.
+
 ---
 
 <details>
 <summary><b>Building From Source (.NET 10 SDK)</b></summary>
 
 ```powershell
-git clone [https://github.com/9headache/LyricalWidget.git](https://github.com/9headache/LyricalWidget.git)
+git clone https://github.com/9headache/LyricalWidget.git
 cd LyricalWidget
 dotnet run
+```
+</details>
