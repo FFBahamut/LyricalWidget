@@ -184,6 +184,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
         }
+        sb.onShowAbout = { [weak self] in
+            let dlg = AppDialogWindow(
+                glyph: .info,
+                headline: "LyricalWidget \(AppVersionInfo.versionTag) (Unofficial macOS Port)",
+                message: "Native Swift / AppKit macOS port of LyricalWidget.\nOriginal Windows app by \(AppVersionInfo.originalAuthor).\nRepo: \(AppVersionInfo.repositoryUrl)\nWebsite: \(AppVersionInfo.websiteUrl)\nShared for personal & non-commercial use only (see LICENSE).",
+                secondaryText: "Project Website",
+                secondaryAction: {
+                    if let url = URL(string: AppVersionInfo.websiteUrl) {
+                        NSWorkspace.shared.open(url)
+                    }
+                },
+                tertiaryText: "Original GitHub",
+                tertiaryAction: {
+                    if let url = URL(string: AppVersionInfo.repositoryUrl) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            )
+            self?.appDialogWindow = dlg
+            NSApp.activate(ignoringOtherApps: true)
+            dlg.makeKeyAndOrderFront(nil)
+        }
         sb.onCheckForUpdates = { [weak self] in
             Task {
                 let res = await UpdateService.checkForUpdate()

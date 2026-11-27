@@ -9,17 +9,21 @@ enum AppDialogGlyph {
 /// Small obsidian-and-chrome themed status dialog used in place of stock macOS alerts.
 final class AppDialogWindow: NSWindow {
     private let secondaryAction: (() -> Void)?
+    private let tertiaryAction: (() -> Void)?
 
     init(
         glyph: AppDialogGlyph,
         headline: String,
         message: String,
         secondaryText: String? = nil,
-        secondaryAction: (() -> Void)? = nil
+        secondaryAction: (() -> Void)? = nil,
+        tertiaryText: String? = nil,
+        tertiaryAction: (() -> Void)? = nil
     ) {
         self.secondaryAction = secondaryAction
+        self.tertiaryAction = tertiaryAction
 
-        let size = NSSize(width: 420, height: 220)
+        let size = tertiaryText != nil ? NSSize(width: 472, height: 236) : NSSize(width: 420, height: 220)
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(x: screenFrame.midX - size.width * 0.5, y: screenFrame.midY - size.height * 0.5)
 
@@ -38,7 +42,7 @@ final class AppDialogWindow: NSWindow {
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
 
-        buildUI(size: size, glyph: glyph, headline: headline, message: message, secondaryText: secondaryText)
+        buildUI(size: size, glyph: glyph, headline: headline, message: message, secondaryText: secondaryText, tertiaryText: tertiaryText)
     }
 
     override var canBecomeKey: Bool { true }
@@ -48,7 +52,7 @@ final class AppDialogWindow: NSWindow {
         else { super.keyDown(with: event) }
     }
 
-    private func buildUI(size: NSSize, glyph: AppDialogGlyph, headline: String, message: String, secondaryText: String?) {
+    private func buildUI(size: NSSize, glyph: AppDialogGlyph, headline: String, message: String, secondaryText: String?, tertiaryText: String?) {
         let root = FlippedView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         contentView = root
@@ -91,11 +95,12 @@ final class AppDialogWindow: NSWindow {
         let msgLabel = NSTextField(wrappingLabelWithString: message)
         msgLabel.font = NSFont.systemFont(ofSize: 12)
         msgLabel.textColor = NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
-        msgLabel.frame = CGRect(x: 68, y: 52, width: w - 92, height: 68)
+        msgLabel.frame = CGRect(x: 68, y: 52, width: w - 92, height: card.bounds.height - 116)
         card.addSubview(msgLabel)
 
         let btnY = card.bounds.height - 54
-        let doneBtn = NSButton(frame: CGRect(x: w - 134, y: btnY, width: 110, height: 34))
+        let doneWidth: CGFloat = tertiaryText != nil ? 86 : 110
+        let doneBtn = NSButton(frame: CGRect(x: w - 24 - doneWidth, y: btnY, width: doneWidth, height: 34))
         doneBtn.isBordered = false; doneBtn.wantsLayer = true
         let grad = CAGradientLayer()
         grad.frame = doneBtn.bounds
@@ -114,8 +119,10 @@ final class AppDialogWindow: NSWindow {
         doneBtn.target = self; doneBtn.action = #selector(onDone)
         card.addSubview(doneBtn)
 
+        var nextRight = doneBtn.frame.minX
         if let secText = secondaryText {
-            let secBtn = NSButton(frame: CGRect(x: doneBtn.frame.minX - 142, y: btnY, width: 132, height: 34))
+            let secW: CGFloat = tertiaryText != nil ? 124 : 132
+            let secBtn = NSButton(frame: CGRect(x: nextRight - 10 - secW, y: btnY, width: secW, height: 34))
             secBtn.isBordered = false; secBtn.wantsLayer = true
             secBtn.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1.0).cgColor
             secBtn.layer?.borderWidth = 1
@@ -127,12 +134,33 @@ final class AppDialogWindow: NSWindow {
             )
             secBtn.target = self; secBtn.action = #selector(onSecondary)
             card.addSubview(secBtn)
+            nextRight = secBtn.frame.minX
+        }
+        if let terText = tertiaryText {
+            let terW: CGFloat = 124
+            let terBtn = NSButton(frame: CGRect(x: nextRight - 10 - terW, y: btnY, width: terW, height: 34))
+            terBtn.isBordered = false; terBtn.wantsLayer = true
+            terBtn.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1.0).cgColor
+            terBtn.layer?.borderWidth = 1
+            terBtn.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            terBtn.layer?.cornerRadius = 17
+            terBtn.attributedTitle = NSAttributedString(
+                string: terText,
+                attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)]
+            )
+            terBtn.target = self; terBtn.action = #selector(onTertiary)
+            card.addSubview(terBtn)
         }
     }
 
     @objc private func onSecondary() {
         close()
         secondaryAction?()
+    }
+
+    @objc private func onTertiary() {
+        close()
+        tertiaryAction?()
     }
 
     @objc private func onDone() {

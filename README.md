@@ -1,85 +1,81 @@
 <div align="center">
 
-<img src="Assets/logo.svg" width="84" alt="LyricalWidget Logo" />
+<img src="LyricalWidgetMac/Resources/app_icon.png" width="84" alt="LyricalWidget macOS Icon" />
 
-# LyricalWidget
+# LyricalWidget for macOS
 
-**A lightweight Windows desktop lyrics overlay and 60 FPS fullscreen visualizer for Spotify and SMTC.**
+**An unofficial native Swift / AppKit macOS port of LyricalWidget — a lightweight desktop lyrics overlay and fullscreen music visualizer for Spotify, Apple Music, and supported browsers.**
 
-[![Latest Release](https://img.shields.io/github/v/release/9headache/LyricalWidget?style=for-the-badge&labelColor=0E1016&color=E4E4E7)](https://github.com/9headache/LyricalWidget/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/9headache/LyricalWidget/total?style=for-the-badge&labelColor=0E1016&color=E4E4E7)](https://github.com/9headache/LyricalWidget/releases)
-[![Stars](https://img.shields.io/github/stars/9headache/LyricalWidget?style=for-the-badge&labelColor=0E1016&color=A1A1AA)](https://github.com/9headache/LyricalWidget/stargazers)
-![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-A1A1AA?style=for-the-badge&logo=windows&logoColor=E4E4E7&labelColor=0E1016)
-![.NET 10](https://img.shields.io/badge/.NET%2010-WPF-A1A1AA?style=for-the-badge&logo=dotnet&logoColor=E4E4E7&labelColor=0E1016)
+![Platform](https://img.shields.io/badge/macOS-14.0%2B-A1A1AA?style=for-the-badge&logo=apple&logoColor=E4E4E7&labelColor=0E1016)
+![Swift](https://img.shields.io/badge/Swift-AppKit%20%2F%20CoreAnimation-A1A1AA?style=for-the-badge&logo=swift&logoColor=E4E4E7&labelColor=0E1016)
+![Version](https://img.shields.io/badge/Version-v2.5.1-E4E4E7?style=for-the-badge&labelColor=0E1016)
 
-[**Website**](https://9headache.github.io/) · [**Download Latest `.exe`**](https://github.com/9headache/LyricalWidget/releases/latest) · [**Report a Bug**](https://github.com/9headache/LyricalWidget/issues/new) · [**Request a Feature**](https://github.com/9headache/LyricalWidget/issues/new)
+> **Attribution & License Notice:** This repository is an **unofficial macOS port**. The original Windows WPF app is created by **Rishabh Verma (`9headache`)** — [**Original GitHub Repository**](https://github.com/9headache/LyricalWidget) · [**Original Project Website**](https://9headache.github.io/LyricalWidget/). Both the original software and this port are shared for personal, educational, and **non-commercial use only**; see [LICENSE](LICENSE).
 
 </div>
 
 ---
 
-## Live Demos
+## Features (macOS Port)
 
-### Fullscreen Vibe Mode (`Moonlight Bloom`, `Fisheye` & `Ambient Idle`)
-
-https://github.com/user-attachments/assets/9fb7336d-8aee-4abd-bf71-808c141dafab
-
-### Desktop Widget (Quick-Access Bars & Album Art Resizer)
-
-https://github.com/user-attachments/assets/e03d3bb2-3998-4b7f-84cf-8a2fea876b71
-
-### In-Game Overlay (Click-Through & Gaming Mode)
-
-https://github.com/user-attachments/assets/7f95c43a-cab8-44f3-9e3a-1ea7145f7861
+* **Native media sync:** Reads current track metadata and playback position from **Spotify**, **Apple Music**, and supported browsers with monotonic clock interpolation for low-drift lyric timing.
+* **Browser media behavior:** Choose `Idle Clock`, `YouTube Lyrics + Clock Fallback`, or `Always Show Player` from the Menu Bar (`♪`) icon.
+* **Desktop widget modes & themes:** Switch between **Lyrics Only**, **Album Art + Lyrics**, and **Album Only**, styled with **Midnight Bloom** (`Moonlight Bloom` + optional Retina **Fisheye** lens), **Glassify**, or **Transparent**, plus **Theme Lyrics** album-palette color tinting.
+* **Quick-access toolbar & presets:** Unlock the overlay (`⌥ + L`) to drag, resize live (with layout hold during drag), resize album art (`36px`–`180px`, `150px` default) via slider or presets, toggle Gaming Mode / Eco `30 FPS`, and save up to 12 custom widget presets.
+* **Click-through Gaming Lock & performance:** Lock for click-through overlays (`⌥ + L`), hide/show instantly (`⌥ + H`), enable **Gaming Mode** (`30 FPS` cap), or pause into the **Ambient Idle Clock** (`rests` between minutes when idle).
+* **Fullscreen & Windowed Vibe Mode (`⌥ + F`):** Borderless/fullscreen visualizer (`Cmd + Ctrl + F` fullscreen, `Esc` exit) with display picker, **Moonlight Bloom** (with optional GPU **Fisheye** lens), **Live Code**, **Spotlight Fog**, **Editorial**, **Poster**, **Split Mode** (`K`), **Ambient Idle**, and a dismissible GPU performance notice.
+* **Audio-reactive glow:** Optional CoreAudio system audio tap samples local beat energy to drive album border glow and Vibe Mode animations.
+* **1200×1200 artwork & 30-day lyrics cache:** Queries **LRCLIB** and **NetEase** (word-level synced lyrics when available) in parallel, caches locally on disk, and supports live per-song timing nudges (`⌥ + [` / `⌥ + ]`) plus an optional `--debug-sync` HUD flag.
+* **Menu Bar utilities:** Includes **Launch at Login** (`LaunchAgent`), **What's New**, **Quick Guide**, **About LyricalWidget**, lyrics cache cleanup, and GitHub Releases update checking.
 
 ---
 
-## Showcase
+## Build & Run from Source
 
-### Desktop Overlay & Idle Clock
+### Requirements
+* macOS 14.0 (Sonoma) or later
+* Xcode Command Line Tools (`swiftc` and macOS SDK)
 
-| Midnight Bloom Lyrics | Glassify Lyrics | Transparent Lyrics |
-| :---: | :---: | :---: |
-| <img src="https://github.com/user-attachments/assets/370944c2-ef6f-4776-8fe8-203bda4a1009" width="320" alt="Midnight Bloom Lyrics Overlay" /> | <img src="https://github.com/user-attachments/assets/dd284b98-f8b3-41e6-81bd-f44565c333a6" width="320" alt="Glassify Lyrics Overlay" /> | <img src="https://github.com/user-attachments/assets/2047be45-187b-40a8-8400-1f02271dcd87" width="320" alt="Transparent Lyrics Overlay" /> |
-
-| Transparent Idle Clock | Glassify Idle Clock |
-| :---: | :---: |
-| <img src="https://github.com/user-attachments/assets/f31d2ca6-1c87-4d2f-911d-25e8951b5d64" width="420" alt="Transparent Idle Clock" /> | <img src="https://github.com/user-attachments/assets/d4e1497d-ebc1-444f-b896-2f01e150d836" width="420" alt="Glassify Idle Clock" /> |
-
-
----
-
-## Features
-
-* **SMTC sync:** reads playback straight from Windows Media Controls and interpolates to the millisecond. Works with Spotify and other desktop players.
-* **Browser media:** pick the idle clock, synced lyrics, or the full player for YouTube and other browser playback.
-* **Gaming overlay:** click-through lock (`Alt + L` / `⌥ + L` on macOS), Gaming Mode (`30 FPS` cap), quick-access bars, user-saved presets (`v2.5.1`), and **Midnight Bloom**, **Glassify**, or **Transparent** styles tinted by album art.
-* **Resizable album art:** scale the widget cover between `36px` and `180px` (`150px` default) with presets or a live slider and zero corner clipping.
-* **Fullscreen & Windowed Vibe Mode (`v2.5.1`):** runs as a resizable borderless window (`F11` / `Cmd+Ctrl+F` for fullscreen, `Esc` to exit) with multi-monitor selection, **Split Mode**, album-tinted **Moonlight Bloom** (with optional GPU **Fisheye** lens), **Live Code**, **Spotlight Fog**, **Editorial**, and **Poster** styles, plus an optional dismissible GPU performance notice.
-* **1200×1200 album art:** fetched automatically, with a color backdrop when there is no high-resolution cover.
-* **Ambient Idle clock:** takes over smoothly with subtle particle drift when the music pauses.
-* **Lyric cache:** asks LRCLIB and NetEase in parallel and keeps synced lyrics on disk for 30 days.
-* **Auto-updater:** checks GitHub Releases and updates in place without touching your settings.
-
----
-
-## Quick Start
-
-1. Download **`LyricalWidget.exe`** from the [**Latest Release**](https://github.com/9headache/LyricalWidget/releases/latest) page. It is standalone, so you do not need to install .NET.
-2. Double-click to launch.
-   > *The binary is not code-signed, so Windows SmartScreen may warn on first launch. Click **More info → Run anyway**.*
-3. Play a song on Spotify and right-click the system tray icon to switch themes, lock position, or open Vibe Mode.
-
-> **macOS Port (v2.5.1, Non-Commercial):** Native Swift/AppKit macOS port inspired by and crediting [**9headache/LyricalWidget**](https://github.com/9headache/LyricalWidget). Build and run with `bash LyricalWidgetMac/build.sh && open LyricalWidget.app`.
-
----
-
-<details>
-<summary><b>Building From Source (.NET 10 SDK)</b></summary>
-
-```powershell
-git clone https://github.com/9headache/LyricalWidget.git
+### Build the App Bundle
+```bash
+git clone https://github.com/FFBahamut/LyricalWidget.git
 cd LyricalWidget
-dotnet run
+bash LyricalWidgetMac/build.sh
+open LyricalWidget.app
 ```
-</details>
+
+> **First-Launch Note (Unsigned App):** Local builds are ad-hoc signed rather than notarized with an Apple Developer ID. If macOS displays *"LyricalWidget cannot be opened because the developer cannot be verified"* or blocks launch on first open:
+> 1. Right-click (or Control-click) **`LyricalWidget.app`** in Finder and choose **Open**, then click **Open**; **or**
+> 2. Open **System Settings → Privacy & Security → Open Anyway**.
+> 3. If you downloaded an archive from GitHub and macOS quarantined it, you can also clear quarantine from the repo folder with `xattr -cr LyricalWidget.app` before opening.
+
+### macOS Permissions
+* **Automation (`Spotify` / `Music` / browser):** Prompted by macOS so LyricalWidget can read the active track, playback timestamp, and media controls.
+* **System Audio Recording (optional):** Prompted only if you use audio-reactive glow / beat-synced Vibe Mode effects.
+
+---
+
+## Running the Verification Suite
+
+```bash
+bash LyricalWidgetMac/build.sh
+cd LyricalWidgetMac
+swiftc -O -framework AppKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework CoreText -framework CoreAudio -framework AudioToolbox -framework Carbon -framework CryptoKit \
+  Sources/App/*.swift Sources/Services/*.swift Sources/Lyrics/*.swift Sources/Media/*.swift Sources/Audio/*.swift Sources/Rendering/*.swift Sources/UI/*.swift Tests/VerifyMacPort.swift \
+  -o /tmp/verify_mac_port
+/tmp/verify_mac_port
+```
+
+Debug sync HUD:
+```bash
+./LyricalWidget.app/Contents/MacOS/LyricalWidget --debug-sync
+```
+
+See [CHANGELOG.md](CHANGELOG.md) for v2.5.1 macOS port details.
+
+---
+
+## Credits & License
+
+* **Original Windows Application:** Rishabh Verma (`9headache`) — [**github.com/9headache/LyricalWidget**](https://github.com/9headache/LyricalWidget) · [**9headache.github.io/LyricalWidget**](https://9headache.github.io/LyricalWidget/)
+* **License:** Personal, educational, and non-commercial use only under the terms in [LICENSE](LICENSE).

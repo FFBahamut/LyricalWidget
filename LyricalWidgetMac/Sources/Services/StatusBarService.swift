@@ -65,6 +65,7 @@ final class StatusBarService: NSObject {
     var onFpsCapToggled: ((Int) -> Void)?
     var onShowStartupGuide: (() -> Void)?
     var onShowWhatsNew: (() -> Void)?
+    var onShowAbout: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onResetPosition: (() -> Void)?
     var onReportBug: (() -> Void)?
@@ -214,15 +215,19 @@ final class StatusBarService: NSObject {
         let checkUpdatesItem = NSMenuItem(title: "Check for Updates...", action: #selector(handleCheckUpdates), keyEquivalent: "")
         let resetPosItem = NSMenuItem(title: "Reset Overlay Position", action: #selector(handleResetPos), keyEquivalent: "")
         let reportBugItem = NSMenuItem(title: "Report a Bug...", action: #selector(handleReportBug), keyEquivalent: "")
-        let repoItem = NSMenuItem(title: "About / GitHub (9headache)", action: #selector(handleOpenRepository), keyEquivalent: "")
+        let aboutItem = NSMenuItem(title: "About LyricalWidget...", action: #selector(handleShowAbout), keyEquivalent: "")
+        let repoItem = NSMenuItem(title: "Original GitHub (9headache)", action: #selector(handleOpenRepository), keyEquivalent: "")
+        let websiteItem = NSMenuItem(title: "Original Website (9headache)", action: #selector(handleOpenWebsite), keyEquivalent: "")
         let verItem = NSMenuItem(title: "\(AppVersionInfo.displayVersion) — Non-Commercial", action: nil, keyEquivalent: "")
         verItem.isEnabled = false
-        [checkUpdatesItem, resetPosItem, reportBugItem, repoItem].forEach { $0.target = self }
+        [checkUpdatesItem, resetPosItem, reportBugItem, aboutItem, repoItem, websiteItem].forEach { $0.target = self }
         supportMenu.addItem(checkUpdatesItem)
         supportMenu.addItem(resetPosItem)
         supportMenu.addItem(.separator())
         supportMenu.addItem(reportBugItem)
+        supportMenu.addItem(aboutItem)
         supportMenu.addItem(repoItem)
+        supportMenu.addItem(websiteItem)
         supportMenu.addItem(verItem)
         let supportParent = NSMenuItem(title: "Release & Support", action: nil, keyEquivalent: "")
         supportParent.submenu = supportMenu
@@ -382,6 +387,12 @@ final class StatusBarService: NSObject {
         }
     }
 
+    @objc private func handleOpenWebsite() {
+        if let url = URL(string: AppVersionInfo.websiteUrl) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc private func handleThemeLyrics() {
         let next = themeColoredLyricsItem.state != .on
         themeColoredLyricsItem.state = next ? .on : .off
@@ -438,6 +449,7 @@ final class StatusBarService: NSObject {
 
     @objc private func handleStartupGuide() { onShowStartupGuide?() }
     @objc private func handleWhatsNew() { onShowWhatsNew?() }
+    @objc private func handleShowAbout() { onShowAbout?() }
     @objc private func handleCheckUpdates() { onCheckForUpdates?() }
     @objc private func handleResetPos() { onResetPosition?() }
     @objc private func handleReportBug() { onReportBug?() }

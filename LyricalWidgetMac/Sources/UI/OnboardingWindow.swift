@@ -98,8 +98,8 @@ final class OnboardingWindow: NSWindow {
         badge.frame.origin = CGPoint(x: 246, y: 22)
         card.addSubview(badge)
 
-        let sub = makeLabel("The essentials, in one place — by \(AppVersionInfo.author) (non-commercial).", size: 11.5, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
-        sub.frame = CGRect(x: 78, y: 47, width: 380, height: 16)
+        let sub = makeLabel("Unofficial macOS port • Original by \(AppVersionInfo.originalAuthor) (non-commercial)", size: 10.5, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
+        sub.frame = CGRect(x: 78, y: 47, width: cardW - 102, height: 16)
         card.addSubview(sub)
 
         // Controls card
@@ -181,8 +181,8 @@ final class OnboardingWindow: NSWindow {
             stylesBox.addSubview(sd)
         }
 
-        // Bottom credit link + action buttons
-        let repoBtn = NSButton(frame: CGRect(x: 24, y: cardH - 46, width: 220, height: 24))
+        // Bottom credit links + action buttons
+        let repoBtn = NSButton(frame: CGRect(x: 24, y: cardH - 56, width: 224, height: 20))
         repoBtn.isBordered = false
         repoBtn.attributedTitle = NSAttributedString(
             string: "github.com/9headache/LyricalWidget",
@@ -195,6 +195,20 @@ final class OnboardingWindow: NSWindow {
         repoBtn.target = self
         repoBtn.action = #selector(onOpenRepoClicked)
         card.addSubview(repoBtn)
+
+        let webBtn = NSButton(frame: CGRect(x: 24, y: cardH - 36, width: 224, height: 20))
+        webBtn.isBordered = false
+        webBtn.attributedTitle = NSAttributedString(
+            string: "9headache.github.io/LyricalWidget",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                .foregroundColor: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0),
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+        )
+        webBtn.target = self
+        webBtn.action = #selector(onOpenWebsiteClicked)
+        card.addSubview(webBtn)
 
         let btnNotReq = NSButton(frame: CGRect(x: cardW - 248, y: cardH - 50, width: 102, height: 32))
         btnNotReq.isBordered = false
@@ -283,6 +297,12 @@ final class OnboardingWindow: NSWindow {
 
     @objc private func onOpenRepoClicked() {
         if let url = URL(string: AppVersionInfo.repositoryUrl) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func onOpenWebsiteClicked() {
+        if let url = URL(string: AppVersionInfo.websiteUrl) {
             NSWorkspace.shared.open(url)
         }
     }

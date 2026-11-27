@@ -15,8 +15,8 @@ final class WelcomeWindow: NSWindow {
         self.onClosedCallback = closedCallback
 
         let size: NSSize = (!isFirstBoot && !isReplay)
-            ? NSSize(width: 400, height: 96)
-            : NSSize(width: 580, height: 486)
+            ? NSSize(width: 440, height: 96)
+            : NSSize(width: 590, height: 502)
 
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(
@@ -127,8 +127,8 @@ final class WelcomeWindow: NSWindow {
         badge.frame.origin = CGPoint(x: 168, y: 15)
         parent.addSubview(badge)
 
-        let sub = makeLabel("made with love by 9headache", size: 10.5, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
-        sub.frame = CGRect(x: 60, y: 36, width: 250, height: 15)
+        let sub = makeLabel("Unofficial macOS port • Original by \(AppVersionInfo.originalAuthor)", size: 10.5, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
+        sub.frame = CGRect(x: 60, y: 36, width: 336, height: 15)
         parent.addSubview(sub)
     }
 
@@ -155,14 +155,14 @@ final class WelcomeWindow: NSWindow {
         badge.frame.origin = CGPoint(x: 214, y: 21)
         parent.addSubview(badge)
 
-        let author = makeLabel("Made with love by 9headache • macOS Edition", size: 11, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
-        author.frame = CGRect(x: 76, y: 44, width: 250, height: 16)
+        let author = makeLabel("Unofficial macOS port • Original Windows app by \(AppVersionInfo.originalAuthor) • Non-commercial", size: 10.5, weight: .regular, color: NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0))
+        author.frame = CGRect(x: 76, y: 42, width: w - 134, height: 15)
         parent.addSubview(author)
 
-        let repoLink = NSButton(frame: CGRect(x: 324, y: 42, width: 175, height: 18))
+        let repoLink = NSButton(frame: CGRect(x: 76, y: 58, width: 205, height: 17))
         repoLink.isBordered = false
         repoLink.attributedTitle = NSAttributedString(
-            string: "github.com/9headache",
+            string: "github.com/9headache/LyricalWidget",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
                 .foregroundColor: NSColor(srgbRed: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD8 / 255.0, alpha: 1.0),
@@ -172,6 +172,20 @@ final class WelcomeWindow: NSWindow {
         repoLink.target = self
         repoLink.action = #selector(onOpenRepositoryClicked)
         parent.addSubview(repoLink)
+
+        let webLink = NSButton(frame: CGRect(x: 288, y: 58, width: 205, height: 17))
+        webLink.isBordered = false
+        webLink.attributedTitle = NSAttributedString(
+            string: "9headache.github.io/LyricalWidget",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                .foregroundColor: NSColor(srgbRed: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD8 / 255.0, alpha: 1.0),
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+        )
+        webLink.target = self
+        webLink.action = #selector(onOpenWebsiteClicked)
+        parent.addSubview(webLink)
 
         let closeBtn = NSButton(frame: CGRect(x: w - 52, y: 20, width: 28, height: 28))
         closeBtn.isBordered = false
@@ -188,13 +202,13 @@ final class WelcomeWindow: NSWindow {
         closeBtn.action = #selector(onCloseClicked)
         parent.addSubview(closeBtn)
 
-        let sep = NSView(frame: CGRect(x: 24, y: 74, width: w - 48, height: 1))
+        let sep = NSView(frame: CGRect(x: 24, y: 82, width: w - 48, height: 1))
         sep.wantsLayer = true
         sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
         parent.addSubview(sep)
 
         let section = makeLabel("QUICK START & MACOS TIPS", size: 10, weight: .bold, color: NSColor(srgbRed: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD8 / 255.0, alpha: 1.0))
-        section.frame = CGRect(x: 26, y: 90, width: 300, height: 15)
+        section.frame = CGRect(x: 26, y: 95, width: 300, height: 15)
         parent.addSubview(section)
 
         let keyCol = NSColor(srgbRed: 0xF4 / 255.0, green: 0xF4 / 255.0, blue: 0xF5 / 255.0, alpha: 1.0)
@@ -210,7 +224,7 @@ final class WelcomeWindow: NSWindow {
             ("Menu Bar", "Click ♪ icon in Menu Bar", " — display selector, themes, updates & What's New")
         ]
 
-        var curY: CGFloat = 115
+        var curY: CGFloat = 118
         for tip in tips {
             let pill = NSView(frame: CGRect(x: 24, y: curY, width: 96, height: 24))
             pill.wantsLayer = true
@@ -335,6 +349,12 @@ final class WelcomeWindow: NSWindow {
 
     @objc private func onOpenRepositoryClicked() {
         if let url = URL(string: AppVersionInfo.repositoryUrl) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func onOpenWebsiteClicked() {
+        if let url = URL(string: AppVersionInfo.websiteUrl) {
             NSWorkspace.shared.open(url)
         }
     }
