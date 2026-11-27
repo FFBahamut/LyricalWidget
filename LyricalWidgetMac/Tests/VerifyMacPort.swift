@@ -670,6 +670,69 @@ struct VerifyMacPort {
             "pSet=\(pausedSettled) stays=\(settledStays) r1=\(didRender1) rSame=\(didRenderSameRev) scale=\(expectedScale) matched=\(scaleMatched) px=\(fLens.lastRenderedImage?.width ?? -1)x\(fLens.lastRenderedImage?.height ?? -1) nonBlack=\(nonBlackLensPixels)"
         )
 
+        // 34. Paused widget with fisheye ON performs zero lens renders over a simulated 5s idle period (and ignores spurious layout ticks)
+        fRenderer.useSupersampledGlyphs = false
+        let idleWin = NSWindow(
+            contentRect: NSRect(x: 90, y: 90, width: 460, height: 180),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let idleStage = BackingAwareFlippedView(frame: NSRect(x: 0, y: 0, width: 460, height: 180))
+        idleStage.wantsLayer = true
+        let idleHolder = FlippedView(frame: idleStage.bounds)
+        idleHolder.wantsLayer = true
+        let idleCanvas = FlippedView(frame: idleStage.bounds.insetBy(dx: 460 * 0.12, dy: 180 * 0.10))
+        idleCanvas.wantsLayer = true
+        idleHolder.addSubview(idleCanvas)
+        idleStage.addSubview(idleHolder)
+        idleWin.contentView = idleStage
+        idleWin.orderBack(nil)
+        idleStage.layoutSubtreeIfNeeded()
+
+        let idleRenderer = MoonlightBloomRenderer(stage: idleCanvas, showInterludeNote: false)
+        idleRenderer.useSupersampledGlyphs = false
+        idleRenderer.lensMode = true
+        idleRenderer.updateLyrics(LrcDocument(provider: "NetEase", lines: wsLines))
+        _ = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 2.4, isPlaying: false)
+        let idleLens = FisheyeLens(targetView: idleStage, sourceView: idleCanvas, sourceHolder: idleHolder, sourceLayer: idleRenderer.contentLayer)
+        idleLens.setActive(true)
+        let initialRendered = idleLens.renderIfNeeded(contentRevision: idleRenderer.visualRevision)
+        let passBeforeIdle = idleLens.renderPassCount
+        var zeroRendersDuringIdle = initialRendered && passBeforeIdle == 1
+        // Simulate 300 ticks (5 seconds at 60Hz) while paused + same frame notification
+        for _ in 0..<300 {
+            let frameSettled = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 2.4, isPlaying: false)
+            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: idleStage)
+            let rerendered = idleLens.renderIfNeeded(contentRevision: idleRenderer.visualRevision)
+            if !frameSettled || rerendered {
+                zeroRendersDuringIdle = false
+                break
+            }
+        }
+        // Also simulate held note between lines while playing: after line settles at t=11.0, sway/sparkles must not bump visualRevision
+        for _ in 0..<60 {
+            _ = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 11.0, isPlaying: true)
+        }
+        _ = idleLens.renderIfNeeded(contentRevision: idleRenderer.visualRevision)
+        let passAtHold = idleLens.renderPassCount
+        let revAtHold = idleRenderer.visualRevision
+        var heldPlayStable = true
+        for k in 1...60 {
+            let p = 11.0 + Double(k) * 0.005
+            _ = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: p, isPlaying: true)
+            if idleLens.renderIfNeeded(contentRevision: idleRenderer.visualRevision) {
+                heldPlayStable = false
+                break
+            }
+        }
+        idleWin.close()
+        check(
+            "Paused fisheye widget performs 0 lens renders over simulated 5s idle period and skips sway/sparkle churn",
+            zeroRendersDuringIdle && heldPlayStable && idleRenderer.visualRevision == revAtHold && idleLens.renderPassCount == passAtHold,
+            "zeroIdle=\(zeroRendersDuringIdle) heldPlay=\(heldPlayStable) passes=\(idleLens.renderPassCount)/\(passAtHold)"
+        )
+
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)
     }

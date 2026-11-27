@@ -57,6 +57,12 @@ final class FisheyeLens {
     private var lastRenderedScale: CGFloat = 0
     private var lastRenderedCanvasFrame: CGRect = .zero
 
+    private var reusablePixelData: NSMutableData?
+    private var reusableCGContext: CGContext?
+    private var reusablePxW: Int = 0
+    private var reusablePxH: Int = 0
+    private let reusableBumpFilter: CIFilter? = CIFilter(name: "CIBumpDistortion")
+
     var usesPixelSurfaceMode: Bool { sourceView != nil && filteredLayer != nil }
 
     /// Live layer-filter mode (used by FullscreenVibeWindow).
@@ -174,6 +180,18 @@ final class FisheyeLens {
     private func handleFrameChanged() {
         syncScaleAndWindowObservers()
         if usesPixelSurfaceMode {
+            guard let targetView, let sourceView else { return }
+            let scale = currentScaleFactor
+            let pxW = max(2, Int(round(targetView.bounds.width * scale)))
+            let pxH = max(2, Int(round(targetView.bounds.height * scale)))
+            let pxSize = CGSize(width: pxW, height: pxH)
+            let canvasFrame = sourceView.frame
+            if lastRenderedImage != nil,
+               pxSize == lastRenderedPixelSize,
+               canvasFrame == lastRenderedCanvasFrame,
+               abs(scale - lastRenderedScale) < 0.01 {
+                return
+            }
             markDirty()
             if isActive { onNeedsRerender?() }
         } else {
@@ -292,7 +310,7 @@ final class FisheyeLens {
         }
 
         guard let sourceLayer = customSourceLayer ?? sourceView.layer,
-              let outCG = Self.renderDistortedCGImage(
+              let outCG = renderDistortedSurface(
                 sourceLayer: sourceLayer,
                 stagePixelWidth: pxW,
                 stagePixelHeight: pxH,
@@ -322,6 +340,56 @@ final class FisheyeLens {
         return true
     }
 
+    private func ensureSurfaceContext(pxW: Int, pxH: Int, colorSpace: CGColorSpace) -> (CGContext, NSMutableData)? {
+        let byteCount = pxW * pxH * 4
+        if let ctx = reusableCGContext, let data = reusablePixelData, reusablePxW == pxW, reusablePxH == pxH {
+            memset(data.mutableBytes, 0, byteCount)
+            return (ctx, data)
+        }
+        guard let data = NSMutableData(length: byteCount),
+              let ctx = CGContext(
+                data: data.mutableBytes,
+                width: pxW,
+                height: pxH,
+                bitsPerComponent: 8,
+                bytesPerRow: pxW * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            reusableCGContext = nil
+            reusablePixelData = nil
+            reusablePxW = 0
+            reusablePxH = 0
+            return nil
+        }
+        reusablePixelData = data
+        reusableCGContext = ctx
+        reusablePxW = pxW
+        reusablePxH = pxH
+        return (ctx, data)
+    }
+
+    private func renderDistortedSurface(
+        sourceLayer: CALayer,
+        stagePixelWidth pxW: Int,
+        stagePixelHeight pxH: Int,
+        scale: CGFloat,
+        canvasOrigin: CGPoint
+    ) -> CGImage? {
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let (ctx, _) = ensureSurfaceContext(pxW: pxW, pxH: pxH, colorSpace: cs) else { return nil }
+        return Self.distortLayer(
+            sourceLayer: sourceLayer,
+            into: ctx,
+            stagePixelWidth: pxW,
+            stagePixelHeight: pxH,
+            scale: scale,
+            canvasOrigin: canvasOrigin,
+            colorSpace: cs,
+            bumpFilter: reusableBumpFilter
+        )
+    }
+
     /// Renders `sourceLayer` into a pixel-resolution `CGContext`, clamps extent edges via `clampedToExtent()`,
     /// runs `CIBumpDistortion` at pixel coordinates, and crops back cleanly so corners never smear or tear.
     static func renderDistortedCGImage(
@@ -341,25 +409,48 @@ final class FisheyeLens {
             space: cs,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-
         ctx.clear(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+        return distortLayer(
+            sourceLayer: sourceLayer,
+            into: ctx,
+            stagePixelWidth: pxW,
+            stagePixelHeight: pxH,
+            scale: scale,
+            canvasOrigin: canvasOrigin,
+            colorSpace: cs,
+            bumpFilter: CIFilter(name: "CIBumpDistortion")
+        )
+    }
+
+    private static func distortLayer(
+        sourceLayer: CALayer,
+        into ctx: CGContext,
+        stagePixelWidth pxW: Int,
+        stagePixelHeight pxH: Int,
+        scale: CGFloat,
+        canvasOrigin: CGPoint,
+        colorSpace cs: CGColorSpace,
+        bumpFilter: CIFilter?
+    ) -> CGImage? {
         // Ensure flipped view/glyph layers never invert if rendered before AppKit propagates backing flip.
         let tempFlipped = !sourceLayer.isGeometryFlipped && !sourceLayer.contentsAreFlipped()
         if tempFlipped { sourceLayer.isGeometryFlipped = true }
         defer { if tempFlipped { sourceLayer.isGeometryFlipped = false } }
 
+        ctx.saveGState()
         // Flip into FlippedView point coordinates at full backing pixel resolution.
         ctx.translateBy(x: 0, y: CGFloat(pxH))
         ctx.scaleBy(x: scale, y: -scale)
         ctx.translateBy(x: canvasOrigin.x, y: canvasOrigin.y)
         sourceLayer.render(in: ctx)
+        ctx.restoreGState()
 
         guard let rawCG = ctx.makeImage() else { return nil }
         let src = CIImage(cgImage: rawCG)
         let extent = src.extent
         let clamped = src.clampedToExtent()
 
-        guard let bump = CIFilter(name: "CIBumpDistortion") else { return rawCG }
+        guard let bump = bumpFilter ?? CIFilter(name: "CIBumpDistortion") else { return rawCG }
         bump.setValue(clamped, forKey: kCIInputImageKey)
         bump.setValue(CIVector(x: extent.midX, y: extent.midY), forKey: kCIInputCenterKey)
         bump.setValue(NSNumber(value: Double(max(extent.width, extent.height)) * 0.58), forKey: kCIInputRadiusKey)

@@ -90,6 +90,9 @@ final class MoonlightBloomRenderer {
             }
         }
     }
+    /// Live GPU layer-filter mode (Fullscreen) benefits from 1/(1-strength) glyph supersampling,
+    /// whereas pixel-surface Fisheye renders into a `backingScale` CGContext directly.
+    var useSupersampledGlyphs: Bool = true
 
     init(stage: FlippedView, showInterludeNote: Bool) {
         self.stage = stage
@@ -102,6 +105,8 @@ final class MoonlightBloomRenderer {
         stage.addSubview(blockHost)
 
         blockHost.layer?.addSublayer(motionLayer)
+        motionLayer.allowsGroupOpacity = false
+        phraseLayer.allowsGroupOpacity = false
         motionLayer.addSublayer(phraseLayer)
         motionLayer.addSublayer(sparkleLayer)
         applyRetinaScaleToBaseLayers()
@@ -278,15 +283,18 @@ final class MoonlightBloomRenderer {
         }
 
         var settled = true
+        var visualDirty = anyChange
         if let current {
             if !current.update(dt: dt, posMs: posMs, wordLeadMs: wordLeadMs, stageW: stageW, stageH: stageH, isPlaying: isPlaying) {
                 settled = false
+                visualDirty = true
             }
         }
 
         var i = exiting.count - 1
         while i >= 0 {
             settled = false
+            visualDirty = true
             if exiting[i].updateExit(dt: dt, stageW: stageW) {
                 exiting[i].root.removeFromSuperlayer()
                 exiting.remove(at: i)
@@ -294,9 +302,15 @@ final class MoonlightBloomRenderer {
             i -= 1
         }
 
-        if !updateSparkles(dt: dt, isPlaying: isPlaying) { settled = false }
-        if !updateBlockMotion(dt: dt, isPlaying: isPlaying, beatImpulse: beatImpulse, snareImpulse: snareImpulse) { settled = false }
-        if anyChange || !settled {
+        if !updateSparkles(dt: dt, isPlaying: isPlaying && !lensMode) {
+            settled = false
+            if !lensMode { visualDirty = true }
+        }
+        if !updateBlockMotion(dt: dt, isPlaying: isPlaying, beatImpulse: beatImpulse, snareImpulse: snareImpulse) {
+            settled = false
+            if !lensMode { visualDirty = true }
+        }
+        if visualDirty {
             visualRevision &+= 1
         }
         updateDebugSyncHud(posMs: posMs)
@@ -317,19 +331,19 @@ final class MoonlightBloomRenderer {
     }
 
     private func updateBlockMotion(dt: Double, isPlaying: Bool, beatImpulse: Double, snareImpulse: Double) -> Bool {
-        if isPlaying { swayTime += dt }
+        if isPlaying && !lensMode { swayTime += dt }
 
         let reach = min(24.0, max(3.0, stageW * 0.013)) * (lensMode ? 0.5 : 1.0)
         let size = fit * (lensMode ? Self.lensBlockScale : 1.0)
-        let sway = (sin(swayTime * 0.95) * 0.75) + (sin((swayTime * 0.41) + 1.3) * 0.35)
-        let speed = (cos(swayTime * 0.95) * 0.75) + (cos((swayTime * 0.41) + 1.3) * 0.15)
+        let sway = lensMode ? 0.0 : ((sin(swayTime * 0.95) * 0.75) + (sin((swayTime * 0.41) + 1.3) * 0.35))
+        let speed = lensMode ? 0.0 : ((cos(swayTime * 0.95) * 0.75) + (cos((swayTime * 0.41) + 1.3) * 0.15))
 
-        let still = vibration.update(dt: dt, beat: isPlaying ? beatImpulse : 0.0, snare: isPlaying ? snareImpulse : 0.0)
+        let still = lensMode ? true : vibration.update(dt: dt, beat: isPlaying ? beatImpulse : 0.0, snare: isPlaying ? snareImpulse : 0.0)
 
-        let tx = holdX + (sway * reach) + vibration.x
-        let ty = holdY + (sin((swayTime * 0.63) + 0.4) * reach * 0.18) + vibration.y
-        let sx = size * (1.0 + (abs(speed) * 0.004) + vibration.pulse)
-        let sy = size * (1.0 + vibration.pulse)
+        let tx = holdX + (sway * reach) + (lensMode ? 0.0 : vibration.x)
+        let ty = holdY + (lensMode ? 0.0 : (sin((swayTime * 0.63) + 0.4) * reach * 0.18) + vibration.y)
+        let sx = size * (1.0 + (abs(speed) * 0.004) + (lensMode ? 0.0 : vibration.pulse))
+        let sy = size * (1.0 + (lensMode ? 0.0 : vibration.pulse))
         let skewAngle = -speed * 0.55 * .pi / 180.0
 
         motionLayer.bounds = CGRect(x: 0, y: 0, width: stageW, height: stageH)
@@ -474,6 +488,7 @@ final class MoonlightBloomRenderer {
             slideDirection: isInPlaceSwap ? 0 : slideDirection,
             lite: liteEffects,
             lens: lensMode,
+            supersampleLens: useSupersampledGlyphs,
             tint: tint
         )
         current = phrase
@@ -966,6 +981,7 @@ final class MoonlightBloomRenderer {
             slideDirection: Int,
             lite: Bool,
             lens: Bool,
+            supersampleLens: Bool = true,
             tint: MoonlightTint? = nil
         ) {
             self.lens = lens
@@ -979,6 +995,7 @@ final class MoonlightBloomRenderer {
             root.frame = CGRect(x: 0, y: 0, width: stageW, height: stageH)
             root.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             root.position = CGPoint(x: stageW * 0.5, y: stageH * 0.5)
+            root.allowsGroupOpacity = false
 
             let maxWidth = stageW * (lens ? 0.96 : 0.84)
             let maxHeight = stageH * (lens ? 0.90 : 0.78)
@@ -1033,6 +1050,7 @@ final class MoonlightBloomRenderer {
                     isClimaxWord: isClimaxWord,
                     lite: lite,
                     dropletCount: droplets,
+                    supersampleLens: supersampleLens,
                     tint: tint
                 )
                 let initX = rowX[item.row] + item.x
@@ -1104,6 +1122,7 @@ final class MoonlightBloomRenderer {
             isClimaxWord: Bool,
             lite: Bool,
             dropletCount: Int,
+            supersampleLens: Bool,
             tint: MoonlightTint?
         ) -> Word {
             let f = Self.font(size: fontSize)
@@ -1115,9 +1134,10 @@ final class MoonlightBloomRenderer {
             wordLayer.bounds = CGRect(x: 0, y: 0, width: boxW, height: boxH)
             wordLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             wordLayer.opacity = 0.0
+            wordLayer.allowsGroupOpacity = false
             if isClimaxWord { wordLayer.zPosition = 1.0 }
 
-            let lensZoom = lens ? (1.0 / (1.0 - FisheyeLens.strength)) : 1.0
+            let lensZoom = (lens && supersampleLens) ? (1.0 / (1.0 - FisheyeLens.strength)) : 1.0
             let renderScale = max(1.0, backingScale) * (isClimaxWord ? 1.5 : 1.0) * lensZoom
             let textSize = (token.text as NSString).size(withAttributes: [.font: f])
             let textTopOffset = (rowHeight - Double(textSize.height)) * 0.5

@@ -721,6 +721,7 @@ final class MainOverlayController: NSObject {
         lyricsOnlyMoonlightStage.addSubview(lyricsOnlyMoonlightSourceHolder)
         lyricsOnlyViewport.addSubview(lyricsOnlyMoonlightStage)
         lyricsOnlyMoonlight = MoonlightBloomRenderer(stage: lyricsOnlyMoonlightCanvas, showInterludeNote: false)
+        lyricsOnlyMoonlight?.useSupersampledGlyphs = false
         lyricsOnlyFisheye = FisheyeLens(
             targetView: lyricsOnlyMoonlightStage,
             sourceView: lyricsOnlyMoonlightCanvas,
@@ -815,6 +816,7 @@ final class MainOverlayController: NSObject {
         sideMoonlightStage.addSubview(sideMoonlightSourceHolder)
         sideLyricsViewport.addSubview(sideMoonlightStage)
         sideMoonlight = MoonlightBloomRenderer(stage: sideMoonlightCanvas, showInterludeNote: false)
+        sideMoonlight?.useSupersampledGlyphs = false
         sideFisheye = FisheyeLens(
             targetView: sideMoonlightStage,
             sourceView: sideMoonlightCanvas,
@@ -1650,7 +1652,7 @@ final class MainOverlayController: NSObject {
             edgeColor.withAlphaComponent(0.045).cgColor,
             edgeColor.withAlphaComponent(0.15).cgColor
         ]
-        renderActiveFisheyeIfNeeded(force: true)
+        renderActiveFisheyeIfNeeded(force: false)
     }
 
     private func crossfadeBackdrop(_ newBackdrop: NSImage) {
@@ -1810,6 +1812,11 @@ final class MainOverlayController: NSObject {
     private func ensureRenderingStarted(forceActiveClock: Bool = false) {
         guard !isClosing, !isFullscreenActive, !isManuallyHidden else { return }
         if isAutoHidden && !showsIdleClockWhenHidden { return }
+
+        if isInIdleClockMode && !forceActiveClock && !anyClockSlotRolling() {
+            restClockUntilNextMinute()
+            return
+        }
 
         if !isInIdleClockMode || forceActiveClock || anyClockSlotRolling() {
             cancelClockWakeTimer()
@@ -2743,7 +2750,6 @@ final class MainOverlayController: NSObject {
         let showClock = isAutoHidden && (forceIdleClock || (settings.autoHideWhenPaused && settings.showIdleClock))
         if isAutoHidden {
             if showClock {
-                ensureRenderingStarted()
                 transitionToIdleClock()
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.26
@@ -2823,6 +2829,18 @@ final class MainOverlayController: NSObject {
         clockSlots.contains { $0.isRolling }
     }
 
+    private static let clockTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HHmm"
+        return f
+    }()
+
+    private static let clockDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE, MMMM d"
+        return f
+    }()
+
     private func updateClockTime(dt: Double, forceUpdate: Bool = false) {
         let now = Date()
         let comps = Calendar.current.dateComponents([.hour, .minute], from: now)
@@ -2834,13 +2852,9 @@ final class MainOverlayController: NSObject {
         }
         shownClockMinute = minuteKey
 
-        let tf = DateFormatter()
-        tf.dateFormat = "HHmm"
-        let timeStr = Array(tf.string(from: now))
+        let timeStr = Array(Self.clockTimeFormatter.string(from: now))
         if newMinute || forceUpdate {
-            let df = DateFormatter()
-            df.dateFormat = "EEEE, MMMM d"
-            idleClockDateText.stringValue = df.string(from: now)
+            idleClockDateText.stringValue = Self.clockDateFormatter.string(from: now)
         }
 
         guard timeStr.count == 4, clockSlots.count == 4 else { return }
@@ -3290,7 +3304,7 @@ final class MainOverlayController: NSObject {
         sideFisheye?.setActive(showSide)
         if showLyricsOnly || showSide {
             syncActiveMoonlightCatchUpFrameIfPaused()
-            renderActiveFisheyeIfNeeded(force: true)
+            renderActiveFisheyeIfNeeded(force: false)
         }
         updateFisheyeWarning()
     }
@@ -3323,7 +3337,7 @@ final class MainOverlayController: NSObject {
         sideFisheye?.syncScaleAndWindowObservers()
         if usesWidgetLens && !isInIdleClockMode {
             syncActiveMoonlightCatchUpFrameIfPaused()
-            renderActiveFisheyeIfNeeded(force: true)
+            renderActiveFisheyeIfNeeded(force: false)
         }
     }
 
