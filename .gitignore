@@ -8,3 +8,6 @@ settings.json
 *.suo
 *.pdb
 *.local.md
+.DS_Store
+LyricalWidget.app/
+downloads/
