@@ -152,6 +152,7 @@ final class MainOverlayController: NSObject {
     private let alignTogglePanel = FlippedView()
     private let btnAlignCenter = NSButton()
     private let btnAlignLeft = NSButton()
+    private let btnFisheye = NSButton()
     private let btnFullscreenVibe = NSButton()
     private let lblLockShortcut = NSTextField(labelWithString: "⌥ + L")
     private let btnLockOverlay = NSButton()
@@ -203,6 +204,8 @@ final class MainOverlayController: NSObject {
     private var applyingPreset = false
 
     private let fullscreenPill = FlippedView()
+    private let fisheyeWarningBanner = FlippedView()
+    private var fisheyeWarningSeen = false
 
     private let vibeMonitorRow = FlippedView()
     private var vibeMonitorButtons: [(device: String, button: NSButton)] = []
@@ -216,8 +219,11 @@ final class MainOverlayController: NSObject {
     private let bannerTrackTitle = NSTextField(labelWithString: "Track Title")
     private let bannerTrackArtist = NSTextField(labelWithString: "Artist")
     private let lyricsOnlyViewport = FluidLyricViewportView()
-    private let lyricsOnlyMoonlightStage = FlippedView()
+    private let lyricsOnlyMoonlightStage = BackingAwareFlippedView()
+    private let lyricsOnlyMoonlightSourceHolder = FlippedView()
+    private let lyricsOnlyMoonlightCanvas = FlippedView()
     private var lyricsOnlyMoonlight: MoonlightBloomRenderer?
+    private var lyricsOnlyFisheye: FisheyeLens?
 
     // Mode 2: Side By Side
     private let sideBySideView = FlippedView()
@@ -234,8 +240,11 @@ final class MainOverlayController: NSObject {
     private let sideCurrentTime = NSTextField(labelWithString: "0:00")
     private let sideTotalTime = NSTextField(labelWithString: "0:00")
     private let sideLyricsViewport = FluidLyricViewportView()
-    private let sideMoonlightStage = FlippedView()
+    private let sideMoonlightStage = BackingAwareFlippedView()
+    private let sideMoonlightSourceHolder = FlippedView()
+    private let sideMoonlightCanvas = FlippedView()
     private var sideMoonlight: MoonlightBloomRenderer?
+    private var sideFisheye: FisheyeLens?
 
     private var computedSideArtSize: CGFloat = 150
     private var computedSideInfoW: CGFloat = 150
@@ -427,6 +436,7 @@ final class MainOverlayController: NSObject {
 
         buildSnapGuides()
         buildFullscreenDiscoveryPill()
+        buildFisheyeWarningBanner()
         resizeGrip.onResizeDelta = { [weak self] dx, dy in
             self?.handleResizeDelta(dx: dx, dy: dy)
         }
@@ -504,6 +514,9 @@ final class MainOverlayController: NSObject {
         btnAlignLeft.frame = CGRect(x: 85, y: 0, width: 38, height: 20)
         alignTogglePanel.frame = CGRect(x: 212, y: 31, width: 126, height: 20)
 
+        styleToolbarPill(btnFisheye, title: "Fisheye", action: #selector(onFisheyeClicked))
+        btnFisheye.frame = CGRect(x: 344, y: 31, width: 62, height: 20)
+
         styleToolbarPill(btnFullscreenVibe, title: "Vibe (⌥+F)", action: #selector(onFullscreenVibeClicked))
         btnFullscreenVibe.frame = CGRect(x: 454, y: 31, width: 76, height: 20)
 
@@ -519,7 +532,7 @@ final class MainOverlayController: NSObject {
 
         [btnModeLyricsOnly, btnModeSideBySide, btnModeAlbumOnly, btnBgTransparent, btnBgGlass,
          btnLinesAuto, btnLines2, btnLines3, btnLines5, btnMotionFluid, btnMotionMoonlight,
-         alignTogglePanel, btnFullscreenVibe, btnLockOverlay].forEach {
+         alignTogglePanel, btnFisheye, btnFullscreenVibe, btnLockOverlay].forEach {
             unlockToolbar.addSubview($0)
         }
 
@@ -700,8 +713,23 @@ final class MainOverlayController: NSObject {
         lyricsOnlyMoonlightStage.isHidden = true
         lyricsOnlyMoonlightStage.frame = lyricsOnlyViewport.bounds
         lyricsOnlyMoonlightStage.autoresizingMask = [.width, .height]
+        lyricsOnlyMoonlightSourceHolder.wantsLayer = true
+        lyricsOnlyMoonlightSourceHolder.frame = lyricsOnlyMoonlightStage.bounds
+        lyricsOnlyMoonlightCanvas.wantsLayer = true
+        lyricsOnlyMoonlightCanvas.frame = lyricsOnlyMoonlightSourceHolder.bounds
+        lyricsOnlyMoonlightSourceHolder.addSubview(lyricsOnlyMoonlightCanvas)
+        lyricsOnlyMoonlightStage.addSubview(lyricsOnlyMoonlightSourceHolder)
         lyricsOnlyViewport.addSubview(lyricsOnlyMoonlightStage)
-        lyricsOnlyMoonlight = MoonlightBloomRenderer(stage: lyricsOnlyMoonlightStage, showInterludeNote: false)
+        lyricsOnlyMoonlight = MoonlightBloomRenderer(stage: lyricsOnlyMoonlightCanvas, showInterludeNote: false)
+        lyricsOnlyFisheye = FisheyeLens(
+            targetView: lyricsOnlyMoonlightStage,
+            sourceView: lyricsOnlyMoonlightCanvas,
+            sourceHolder: lyricsOnlyMoonlightSourceHolder,
+            sourceLayer: lyricsOnlyMoonlight?.contentLayer
+        )
+        lyricsOnlyFisheye?.onNeedsRerender = { [weak self] in
+            self?.handleMoonlightStageBackingOrSizeChanged()
+        }
     }
 
     private func buildSideBySideView() {
@@ -779,8 +807,23 @@ final class MainOverlayController: NSObject {
         sideMoonlightStage.isHidden = true
         sideMoonlightStage.frame = sideLyricsViewport.bounds
         sideMoonlightStage.autoresizingMask = [.width, .height]
+        sideMoonlightSourceHolder.wantsLayer = true
+        sideMoonlightSourceHolder.frame = sideMoonlightStage.bounds
+        sideMoonlightCanvas.wantsLayer = true
+        sideMoonlightCanvas.frame = sideMoonlightSourceHolder.bounds
+        sideMoonlightSourceHolder.addSubview(sideMoonlightCanvas)
+        sideMoonlightStage.addSubview(sideMoonlightSourceHolder)
         sideLyricsViewport.addSubview(sideMoonlightStage)
-        sideMoonlight = MoonlightBloomRenderer(stage: sideMoonlightStage, showInterludeNote: false)
+        sideMoonlight = MoonlightBloomRenderer(stage: sideMoonlightCanvas, showInterludeNote: false)
+        sideFisheye = FisheyeLens(
+            targetView: sideMoonlightStage,
+            sourceView: sideMoonlightCanvas,
+            sourceHolder: sideMoonlightSourceHolder,
+            sourceLayer: sideMoonlight?.contentLayer
+        )
+        sideFisheye?.onNeedsRerender = { [weak self] in
+            self?.handleMoonlightStageBackingOrSizeChanged()
+        }
     }
 
     private func buildAlbumOnlyView() {
@@ -974,6 +1017,12 @@ final class MainOverlayController: NSObject {
         lyricsOnlyViewport.frame = CGRect(x: 0, y: lyrY, width: lyricsOnlyView.bounds.width, height: max(60, lyricsOnlyView.bounds.height - lyrY))
         lyricsOnlyViewport.fadeMargin = lyricsOnlyViewport.bounds.height < 200 ? 0.08 : 0.12
         lyricsOnlyMoonlightStage.frame = lyricsOnlyViewport.bounds
+        applyLensStageLayout(
+            stage: lyricsOnlyMoonlightStage,
+            holder: lyricsOnlyMoonlightSourceHolder,
+            canvas: lyricsOnlyMoonlightCanvas,
+            lens: usesWidgetLens && !isInIdleClockMode
+        )
 
         // Mode 2 & 3 containers & Album Art dynamic sizing
         sideBySideView.frame = CGRect(x: 16, y: 12, width: max(220, cardW - 32), height: max(100, cardH - 24))
@@ -995,6 +1044,8 @@ final class MainOverlayController: NSObject {
 
         let pillW = min(286.0, max(210.0, cardW - 24.0))
         fullscreenPill.frame = CGRect(x: margin + (cardW - pillW) * 0.5, y: cardTop + cardH - 36, width: pillW, height: 28)
+        let warnW = min(340.0, max(230.0, cardW - 24.0))
+        fisheyeWarningBanner.frame = CGRect(x: margin + (cardW - warnW) * 0.5, y: cardTop + cardH - 52, width: warnW, height: 44)
     }
 
     private func updateGlassSpecularBorder() {
@@ -1333,6 +1384,20 @@ final class MainOverlayController: NSObject {
         ) { [weak self] _ in
             self?.releaseResizeHold(reflow: true)
         }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeScreenNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleMoonlightStageBackingOrSizeChanged()
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeBackingPropertiesNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleMoonlightStageBackingOrSizeChanged()
+        }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
@@ -1488,6 +1553,7 @@ final class MainOverlayController: NSObject {
         sideProgressFill.frame.size.width = 0; albumOnlyProgressFill.frame.size.width = 0
         sideCurrentTime.stringValue = "0:00"; albumOnlyCurrentTime.stringValue = "0:00"
         sideTotalTime.stringValue = "0:00"; albumOnlyTotalTime.stringValue = "0:00"
+        applyExtractedPalette(.default())
         applyDisplayModeAndTheme()
         if !isFullscreenActive { updateAutoHideState(false) }
     }
@@ -1577,6 +1643,14 @@ final class MainOverlayController: NSObject {
         let tint = settings.themeColoredLyrics ? MoonlightTint.fromPalette(palette) : nil
         lyricsOnlyMoonlight?.setTint(tint)
         sideMoonlight?.setTint(tint)
+
+        let edgeColor = tint?.outerGlowColor ?? .white
+        moonlightEdgeLayer.colors = [
+            NSColor.clear.cgColor,
+            edgeColor.withAlphaComponent(0.045).cgColor,
+            edgeColor.withAlphaComponent(0.15).cgColor
+        ]
+        renderActiveFisheyeIfNeeded(force: true)
     }
 
     private func crossfadeBackdrop(_ newBackdrop: NSImage) {
@@ -1902,6 +1976,7 @@ final class MainOverlayController: NSObject {
                     snareImpulse: audioBeatService.snareImpulse
                 ) ?? true
             }
+            renderActiveFisheyeIfNeeded()
             if !mediaService.isPlaying && settled {
                 stopRenderingLoop()
             }
@@ -2335,6 +2410,12 @@ final class MainOverlayController: NSObject {
         sideLyricsViewport.frame = CGRect(x: sideInfo + 18, y: 0, width: max(120, sideBySideView.bounds.width - sideInfo - 18), height: sideBySideView.bounds.height)
         sideLyricsViewport.fadeMargin = sideLyricsViewport.bounds.height < 200 ? 0.08 : 0.12
         sideMoonlightStage.frame = sideLyricsViewport.bounds
+        applyLensStageLayout(
+            stage: sideMoonlightStage,
+            holder: sideMoonlightSourceHolder,
+            canvas: sideMoonlightCanvas,
+            lens: usesWidgetLens && !isInIdleClockMode
+        )
 
         // Album-only mode (10% larger)
         let onlyRes = fitToCard(wanted: round(wanted * 1.1), cardW: cardW, cardH: cardH, textHeight: 46.0, timeHeight: 15.0)
@@ -2475,6 +2556,7 @@ final class MainOverlayController: NSObject {
         }
         stopRenderingLoop()
         ensureRenderingStarted()
+        applyWidgetFisheye()
         saveCurrentBounds()
     }
 
@@ -2484,6 +2566,7 @@ final class MainOverlayController: NSObject {
         chkEcoFps.state = settings.fpsCap <= 30 ? .on : .off
         stopRenderingLoop()
         ensureRenderingStarted()
+        applyWidgetFisheye()
         saveCurrentBounds()
     }
 
@@ -2555,6 +2638,7 @@ final class MainOverlayController: NSObject {
             alignTogglePanel.isHidden = true
             trackSwitchBanner.isHidden = true
         }
+        applyWidgetFisheye()
     }
 
     private func updateToolbarButtons() {
@@ -2579,6 +2663,9 @@ final class MainOverlayController: NSObject {
         setPill(btnLines5, active: settings.visibleLinesMode == "5")
         setPill(btnMotionFluid, active: !settings.isMoonlightBloom)
         setPill(btnMotionMoonlight, active: settings.isMoonlightBloom)
+        btnFisheye.isHidden = !settings.isMoonlightBloom
+        setPill(btnFisheye, active: settings.widgetFisheyeEnabled)
+        statusBarService?.updateWidgetFisheyeState(settings.widgetFisheyeEnabled, isMoonlight: settings.isMoonlightBloom)
         setPill(btnBrowserClock, active: settings.browserMediaBehavior == .showClock)
         setPill(btnBrowserLyrics, active: settings.browserMediaBehavior == .youTubeLyricsWithClockFallback)
         setPill(btnBrowserPlayer, active: settings.browserMediaBehavior == .alwaysShowPlayer)
@@ -2693,6 +2780,7 @@ final class MainOverlayController: NSObject {
             idleClockRoot.animator().alphaValue = 1.0
         }
         applyIdleClockStyling()
+        applyWidgetFisheye()
         updateClockTime(dt: 0.016, forceUpdate: true)
     }
 
@@ -2824,6 +2912,7 @@ final class MainOverlayController: NSObject {
         computeStaticLineLayouts()
         applyDisplayModeAndTheme()
         updateFullscreenPill()
+        updateFisheyeWarning()
         statusBarService?.updateLockState(locked)
         if !locked {
             ensureRenderingStarted()
@@ -2883,6 +2972,7 @@ final class MainOverlayController: NSObject {
         vibeWindow = vw
         isFullscreenActive = true
         updateFullscreenPill()
+        updateFisheyeWarning()
         panel.orderOut(nil)
         stopRenderingLoop()
 
@@ -3150,6 +3240,139 @@ final class MainOverlayController: NSObject {
         if shouldShow == !fullscreenPill.isHidden { return }
         fullscreenPill.alphaValue = 1.0
         fullscreenPill.isHidden = !shouldShow
+    }
+
+    // MARK: - Widget Fisheye & Game Mode Warning
+
+    private var usesWidgetLens: Bool {
+        settings.widgetFisheyeEnabled && settings.isMoonlightBloom
+    }
+
+    func toggleWidgetFisheye() {
+        settings.widgetFisheyeEnabled.toggle()
+        applyWidgetFisheye()
+        updateToolbarButtons()
+        saveCurrentBounds()
+        if !isInIdleClockMode {
+            ensureRenderingStarted()
+        }
+    }
+
+    @objc private func onFisheyeClicked() {
+        toggleWidgetFisheye()
+    }
+
+    private func applyLensStageLayout(stage: NSView, holder: NSView, canvas: NSView, lens: Bool) {
+        holder.frame = stage.bounds
+        let sw = stage.bounds.width
+        let sh = stage.bounds.height
+        if lens && sw > 20 && sh > 20 {
+            canvas.frame = stage.bounds.insetBy(dx: sw * 0.12, dy: sh * 0.10)
+        } else {
+            canvas.frame = stage.bounds
+        }
+    }
+
+    private func applyWidgetFisheye() {
+        let lens = usesWidgetLens && !isInIdleClockMode && settings.displayMode != "AlbumOnly" && currentLyrics.hasSyncedLyrics
+        let backingScale = panel.backingScaleFactor
+        lyricsOnlyMoonlight?.syncBackingScale(backingScale)
+        sideMoonlight?.syncBackingScale(backingScale)
+        lyricsOnlyMoonlight?.lensMode = lens
+        sideMoonlight?.lensMode = lens
+
+        applyLensStageLayout(stage: lyricsOnlyMoonlightStage, holder: lyricsOnlyMoonlightSourceHolder, canvas: lyricsOnlyMoonlightCanvas, lens: lens)
+        applyLensStageLayout(stage: sideMoonlightStage, holder: sideMoonlightSourceHolder, canvas: sideMoonlightCanvas, lens: lens)
+
+        let showLyricsOnly = lens && !lyricsOnlyView.isHidden
+        let showSide = lens && !sideBySideView.isHidden
+        lyricsOnlyFisheye?.setActive(showLyricsOnly)
+        sideFisheye?.setActive(showSide)
+        if showLyricsOnly || showSide {
+            syncActiveMoonlightCatchUpFrameIfPaused()
+            renderActiveFisheyeIfNeeded(force: true)
+        }
+        updateFisheyeWarning()
+    }
+
+    private func syncActiveMoonlightCatchUpFrameIfPaused() {
+        guard !mediaService.isPlaying else { return }
+        let totalOffsetSec = Double(settings.syncOffsetMs + currentLyrics.userOffsetMs) / 1000.0
+        let effectivePos = max(0.0, mediaService.currentPosition + totalOffsetSec)
+        if !lyricsOnlyView.isHidden {
+            _ = lyricsOnlyMoonlight?.updateFrame(dt: 0, positionSec: effectivePos, isPlaying: false)
+        } else if !sideBySideView.isHidden {
+            _ = sideMoonlight?.updateFrame(dt: 0, positionSec: effectivePos, isPlaying: false)
+        }
+    }
+
+    private func renderActiveFisheyeIfNeeded(force: Bool = false) {
+        guard usesWidgetLens, !isInIdleClockMode, !isFullscreenActive else { return }
+        if !lyricsOnlyView.isHidden, let rev = lyricsOnlyMoonlight?.visualRevision {
+            _ = lyricsOnlyFisheye?.renderIfNeeded(contentRevision: rev, force: force)
+        } else if !sideBySideView.isHidden, let rev = sideMoonlight?.visualRevision {
+            _ = sideFisheye?.renderIfNeeded(contentRevision: rev, force: force)
+        }
+    }
+
+    private func handleMoonlightStageBackingOrSizeChanged() {
+        let scale = panel.backingScaleFactor
+        lyricsOnlyMoonlight?.syncBackingScale(scale)
+        sideMoonlight?.syncBackingScale(scale)
+        lyricsOnlyFisheye?.syncScaleAndWindowObservers()
+        sideFisheye?.syncScaleAndWindowObservers()
+        if usesWidgetLens && !isInIdleClockMode {
+            syncActiveMoonlightCatchUpFrameIfPaused()
+            renderActiveFisheyeIfNeeded(force: true)
+        }
+    }
+
+    private func buildFisheyeWarningBanner() {
+        fisheyeWarningBanner.wantsLayer = true
+        fisheyeWarningBanner.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 0.95).cgColor
+        fisheyeWarningBanner.layer?.cornerRadius = 12
+        fisheyeWarningBanner.layer?.borderWidth = 1
+        fisheyeWarningBanner.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        fisheyeWarningBanner.isHidden = true
+
+        let msg = makeMicroLabel("Fisheye runs a GPU filter during Game Mode")
+        msg.textColor = NSColor(srgbRed: 0xE4 / 255.0, green: 0xE4 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
+        msg.frame = CGRect(x: 12, y: 4, width: 316, height: 14)
+        fisheyeWarningBanner.addSubview(msg)
+
+        let btnGotIt = NSButton(frame: CGRect(x: 12, y: 21, width: 64, height: 18))
+        styleToolbarPill(btnGotIt, title: "Got it", action: #selector(onFisheyeWarningGotItClicked))
+        fisheyeWarningBanner.addSubview(btnGotIt)
+
+        let btnDontShow = NSButton(frame: CGRect(x: 82, y: 21, width: 108, height: 18))
+        styleToolbarPill(btnDontShow, title: "Don't show again", action: #selector(onFisheyeWarningDontShowClicked))
+        fisheyeWarningBanner.addSubview(btnDontShow)
+
+        layoutRoot.addSubview(fisheyeWarningBanner)
+    }
+
+    private func updateFisheyeWarning() {
+        let shouldShow = usesWidgetLens
+            && settings.gamingMode
+            && !fisheyeWarningSeen
+            && !settings.dismissedFisheyeGameModeWarning
+            && !isLocked
+            && !isClosing
+            && !isFullscreenActive
+            && panel.isVisible
+            && !isManuallyHidden
+        fisheyeWarningBanner.isHidden = !shouldShow
+    }
+
+    @objc private func onFisheyeWarningGotItClicked() {
+        fisheyeWarningSeen = true
+        updateFisheyeWarning()
+    }
+
+    @objc private func onFisheyeWarningDontShowClicked() {
+        settings.dismissedFisheyeGameModeWarning = true
+        SettingsService.save(settings)
+        updateFisheyeWarning()
     }
 
     @objc private func onTryFullscreenPillClicked() {

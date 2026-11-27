@@ -59,6 +59,8 @@ final class MoonlightBloomRenderer {
     private var holdX = 0.0
     private var holdY = 0.0
     private var fit = 1.0
+    private var currentBackingScale: Double = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+    private(set) var visualRevision: UInt64 = 1
 
     var wordLeadMs: Double = MoonlightBloomRenderer.defaultWordLeadMs
     var syncDebugOffsetMs: Int = 0
@@ -78,6 +80,8 @@ final class MoonlightBloomRenderer {
     var debugRevealedWordCount: Int { current?.revealedCount ?? 0 }
     var debugLastPosMs: Double { lastPosMs }
     var debugPhraseGeneration: Int = 0
+    /// Root CALayer hosting `motionLayer`, `phraseLayer`, and `sparkleLayer` for offscreen/lens capture.
+    var contentLayer: CALayer? { blockHost.layer }
 
     var lensMode = false {
         didSet {
@@ -100,6 +104,7 @@ final class MoonlightBloomRenderer {
         blockHost.layer?.addSublayer(motionLayer)
         motionLayer.addSublayer(phraseLayer)
         motionLayer.addSublayer(sparkleLayer)
+        applyRetinaScaleToBaseLayers()
 
         for _ in 0..<Self.sparkleCount {
             let s = Sparkle(image: Self.sparkleStarImage)
@@ -127,10 +132,32 @@ final class MoonlightBloomRenderer {
         explicitSeekPending = true
     }
 
+    func syncBackingScale(_ scale: CGFloat) {
+        let clamped = Double(max(1.0, scale))
+        let changed = abs(clamped - currentBackingScale) > 0.01
+        currentBackingScale = clamped
+        applyRetinaScaleToBaseLayers()
+        if changed {
+            reset()
+        }
+    }
+
+    private func applyRetinaScaleToBaseLayers() {
+        let s = CGFloat(max(1.0, Double(stage.window?.backingScaleFactor ?? CGFloat(currentBackingScale))))
+        currentBackingScale = Double(s)
+        for l in [stage.layer, blockHost.layer, motionLayer, phraseLayer, sparkleLayer].compactMap({ $0 }) {
+            FisheyeLens.applyRetinaLayerSettings(l, scale: s, recursive: false)
+        }
+        for sp in sparkles {
+            FisheyeLens.applyRetinaLayerSettings(sp.layer, scale: s, recursive: false)
+        }
+    }
+
     /// Tints words, glows, and sparkles from album palette (nil restores silver-white look) without interrupting active phrase timing.
     func setTint(_ newTint: MoonlightTint?) {
         if newTint == tint { return }
         tint = newTint
+        visualRevision &+= 1
         let sparkleColor = newTint?.outerGlowColor ?? .white
         let starCG = newTint == nil ? Self.sparkleStarImage : Self.createSparkleStarImage(color: sparkleColor)
         CATransaction.begin()
@@ -200,6 +227,7 @@ final class MoonlightBloomRenderer {
         lastPosMs = .nan
         explicitSeekPending = false
         for s in sparkles { s.hide() }
+        visualRevision &+= 1
         CATransaction.commit()
     }
 
@@ -242,14 +270,16 @@ final class MoonlightBloomRenderer {
         explicitSeekPending = false
         lastPosMs = posMs
 
+        var anyChange = resized || builtMaxFontSize != maxFontSize || catchUp
         let index = findActiveIndex(posMs: posMs, isBackwardSeek: isBackwardSeek || catchUp)
         if catchUp || index != currentIndex {
+            anyChange = true
             switchTo(index: index, posMs: posMs, catchUp: catchUp)
         }
 
         var settled = true
         if let current {
-            if !current.update(dt: dt, posMs: posMs, wordLeadMs: wordLeadMs, stageW: stageW, stageH: stageH) {
+            if !current.update(dt: dt, posMs: posMs, wordLeadMs: wordLeadMs, stageW: stageW, stageH: stageH, isPlaying: isPlaying) {
                 settled = false
             }
         }
@@ -266,6 +296,9 @@ final class MoonlightBloomRenderer {
 
         if !updateSparkles(dt: dt, isPlaying: isPlaying) { settled = false }
         if !updateBlockMotion(dt: dt, isPlaying: isPlaying, beatImpulse: beatImpulse, snareImpulse: snareImpulse) { settled = false }
+        if anyChange || !settled {
+            visualRevision &+= 1
+        }
         updateDebugSyncHud(posMs: posMs)
         return settled
     }
@@ -1084,7 +1117,8 @@ final class MoonlightBloomRenderer {
             wordLayer.opacity = 0.0
             if isClimaxWord { wordLayer.zPosition = 1.0 }
 
-            let renderScale = max(1.0, backingScale) * (isClimaxWord ? 1.5 : 1.0) * (lens ? 1.3 : 1.0)
+            let lensZoom = lens ? (1.0 / (1.0 - FisheyeLens.strength)) : 1.0
+            let renderScale = max(1.0, backingScale) * (isClimaxWord ? 1.5 : 1.0) * lensZoom
             let textSize = (token.text as NSString).size(withAttributes: [.font: f])
             let textTopOffset = (rowHeight - Double(textSize.height)) * 0.5
 
@@ -1104,7 +1138,7 @@ final class MoonlightBloomRenderer {
                 let sl = CALayer()
                 sl.frame = wordLayer.bounds
                 sl.contents = surgeCG
-                sl.contentsScale = CGFloat(max(1.0, backingScale * 0.6))
+                FisheyeLens.applyRetinaLayerSettings(sl, scale: CGFloat(max(1.0, backingScale * 0.6)), recursive: false)
                 sl.opacity = 0.0
                 wordLayer.addSublayer(sl)
                 surgeLayer = sl
@@ -1125,7 +1159,7 @@ final class MoonlightBloomRenderer {
                 tint: tint
             ) {
                 glyphLayer.contents = cg
-                glyphLayer.contentsScale = CGFloat(renderScale)
+                FisheyeLens.applyRetinaLayerSettings(glyphLayer, scale: CGFloat(renderScale), recursive: false)
             }
             wordLayer.addSublayer(glyphLayer)
 
@@ -1321,7 +1355,7 @@ final class MoonlightBloomRenderer {
 
             if isSurge {
                 ctx.saveGState()
-                ctx.setShadow(offset: .zero, blur: CGFloat(blurRadius), color: NSColor.white.withAlphaComponent(0.95).cgColor)
+                ctx.setShadow(offset: .zero, blur: CGFloat(blurRadius), color: outerGlowColor.withAlphaComponent(0.95).cgColor)
                 (text as NSString).draw(at: pt, withAttributes: attrs)
                 ctx.restoreGState()
             } else {
@@ -1400,7 +1434,7 @@ final class MoonlightBloomRenderer {
             apply()
         }
 
-        func update(dt: Double, posMs: Double, wordLeadMs: Double, stageW: Double, stageH: Double) -> Bool {
+        func update(dt: Double, posMs: Double, wordLeadMs: Double, stageW: Double, stageH: Double, isPlaying: Bool = true) -> Bool {
             // Derive phrase enter, climax, and word animations strictly from playback clock `posMs`.
             if enterCompleted {
                 enterAge = MoonlightBloomRenderer.slideInSec
@@ -1418,6 +1452,10 @@ final class MoonlightBloomRenderer {
             reveal(posMs: posMs, wordLeadMs: wordLeadMs)
             let reflowSettled = reflow(dt: dt, posMs: posMs, wordLeadMs: wordLeadMs, stageW: stageW, stageH: stageH, snap: !placed)
             apply()
+
+            if !isPlaying {
+                return reflowSettled
+            }
 
             let wordsSettled = words.allSatisfy { $0.age < 0 || $0.age >= MoonlightBloomRenderer.liquidSec }
             let climaxSettled = climaxAge < 0 || climaxAge >= MoonlightBloomRenderer.climaxSec

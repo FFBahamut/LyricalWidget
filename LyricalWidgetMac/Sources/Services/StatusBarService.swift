@@ -19,6 +19,7 @@ final class StatusBarService: NSObject {
 
     private let animFluidWaveItem: NSMenuItem
     private let animMoonlightItem: NSMenuItem
+    private let widgetFisheyeItem: NSMenuItem
 
     private let browserClockItem: NSMenuItem
     private let browserLyricsItem: NSMenuItem
@@ -50,6 +51,7 @@ final class StatusBarService: NSObject {
     var onDisplayModeSelected: ((String) -> Void)?
     var onBackgroundStyleSelected: ((String) -> Void)?
     var onAnimationStyleSelected: ((String) -> Void)?
+    var onWidgetFisheyeToggled: (() -> Void)?
     var onBrowserMediaBehaviorSelected: ((BrowserMediaBehavior) -> Void)?
     var onVibeMonitorSelected: ((String) -> Void)?
     var onPresetSelected: ((String) -> Void)?
@@ -86,6 +88,7 @@ final class StatusBarService: NSObject {
 
         animFluidWaveItem = NSMenuItem(title: "Fluid Wave", action: #selector(handleAnimFluidWave), keyEquivalent: "")
         animMoonlightItem = NSMenuItem(title: AppSettings.moonlightBloomStyle, action: #selector(handleAnimMoonlight), keyEquivalent: "")
+        widgetFisheyeItem = NSMenuItem(title: "Widget Fisheye (Moonlight Bloom)", action: #selector(handleWidgetFisheye), keyEquivalent: "")
 
         browserClockItem = NSMenuItem(title: "Show Clock", action: #selector(handleBrowserClock), keyEquivalent: "")
         browserLyricsItem = NSMenuItem(title: "Lyrics (Clock if none)", action: #selector(handleBrowserLyrics), keyEquivalent: "")
@@ -133,7 +136,7 @@ final class StatusBarService: NSObject {
         let allItems: [NSMenuItem] = [
             lockMenuItem, visibilityMenuItem, fullscreenVibeMenuItem, reconnectMenuItem,
             modeLyricsOnlyItem, modeSideBySideItem, modeAlbumOnlyItem,
-            bgTransparentItem, bgGlassItem, animFluidWaveItem, animMoonlightItem,
+            bgTransparentItem, bgGlassItem, animFluidWaveItem, animMoonlightItem, widgetFisheyeItem,
             browserClockItem, browserLyricsItem, browserPlayerItem,
             themeColoredLyricsItem, trackBannerItem, autoHideItem, idleClockItem,
             subLinesItem, audioReactiveItem, startAtLoginItem, gamingModeItem, fpsCapItem
@@ -164,6 +167,8 @@ final class StatusBarService: NSObject {
         let styleMenu = NSMenu()
         styleMenu.addItem(animFluidWaveItem)
         styleMenu.addItem(animMoonlightItem)
+        styleMenu.addItem(.separator())
+        styleMenu.addItem(widgetFisheyeItem)
         let styleParent = NSMenuItem(title: "Lyric Animation", action: nil, keyEquivalent: "")
         styleParent.submenu = styleMenu
         menu.addItem(styleParent)
@@ -270,6 +275,12 @@ final class StatusBarService: NSObject {
         let isMoonlight = (style == AppSettings.moonlightBloomStyle)
         animMoonlightItem.state = isMoonlight ? .on : .off
         animFluidWaveItem.state = isMoonlight ? .off : .on
+        widgetFisheyeItem.isEnabled = isMoonlight
+    }
+
+    func updateWidgetFisheyeState(_ enabled: Bool, isMoonlight: Bool) {
+        widgetFisheyeItem.isEnabled = isMoonlight
+        widgetFisheyeItem.state = (isMoonlight && enabled) ? .on : .off
     }
 
     func updateBrowserMediaState(_ behavior: BrowserMediaBehavior) {
@@ -348,6 +359,7 @@ final class StatusBarService: NSObject {
     @objc private func handleBgGlass() { onBackgroundStyleSelected?("Glass") }
     @objc private func handleAnimFluidWave() { onAnimationStyleSelected?("Fluid Wave") }
     @objc private func handleAnimMoonlight() { onAnimationStyleSelected?(AppSettings.moonlightBloomStyle) }
+    @objc private func handleWidgetFisheye() { onWidgetFisheyeToggled?() }
     @objc private func handleBrowserClock() { onBrowserMediaBehaviorSelected?(.showClock) }
     @objc private func handleBrowserLyrics() { onBrowserMediaBehaviorSelected?(.youTubeLyricsWithClockFallback) }
     @objc private func handleBrowserPlayer() { onBrowserMediaBehaviorSelected?(.alwaysShowPlayer) }

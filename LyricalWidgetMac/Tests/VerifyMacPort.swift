@@ -563,6 +563,113 @@ struct VerifyMacPort {
             !mbSync.holdLayout && mbSync.debugPhraseGeneration == genBeforeHold
         )
 
+        // 32. Theme Lyrics on/off palette selection + dark cover brightness/saturation clamp + no-replay toggle
+        let darkCoverColor = NSColor(srgbRed: 0.08, green: 0.02, blue: 0.03, alpha: 1.0) // very dark crimson cover
+        let mutedGreenColor = NSColor(srgbRed: 0.16, green: 0.24, blue: 0.20, alpha: 1.0)
+        let darkPalette = VibePalette(
+            primary: darkCoverColor,
+            secondary: darkCoverColor,
+            accent: mutedGreenColor,
+            highlight: mutedGreenColor,
+            darkAnchor: .black,
+            colors: [darkCoverColor, mutedGreenColor],
+            isMonochrome: false
+        )
+        let themeOnTint = MoonlightTint.fromPalette(darkPalette)
+        let greyColor = NSColor(srgbRed: 0.28, green: 0.28, blue: 0.28, alpha: 1.0)
+        let greyTint = MoonlightTint.fromPalette(primary: greyColor, accent: greyColor, monochrome: false)
+        let themeOffTint: MoonlightTint? = nil
+
+        var clampOk = false
+        if let t = themeOnTint {
+            let (_, tSat, tL) = ColorExtractor.rgbToHsl(color: t.textColor)
+            let (_, _, inL) = ColorExtractor.rgbToHsl(color: t.innerGlowColor)
+            let (_, outSat, outL) = ColorExtractor.rgbToHsl(color: t.outerGlowColor)
+            clampOk = tSat >= 0.20 && outSat >= 0.44 && outSat <= 0.86 && tL >= 0.88 && inL >= 0.78 && outL >= 0.66
+        }
+        let genTheme = mbSync.debugPhraseGeneration
+        mbSync.setTint(themeOnTint)
+        let appliedOn = mbSync.currentTint == themeOnTint && mbSync.debugPhraseGeneration == genTheme
+        mbSync.setTint(themeOffTint)
+        let appliedOff = mbSync.currentTint == nil && mbSync.debugPhraseGeneration == genTheme
+        let missingArtTint = MoonlightTint.fromPalette(VibePalette.default()) == nil
+        check(
+            "Theme Lyrics on/off + dark cover brightness/saturation clamp + live toggle without replay",
+            clampOk && greyTint == nil && missingArtTint && appliedOn && appliedOff,
+            "clamp=\(clampOk) greyNil=\(greyTint == nil) miss=\(missingArtTint) on=\(appliedOn) off=\(appliedOff)"
+        )
+
+        // 33. Fisheye Retina contentsScale == window.backingScaleFactor, trilinear filter, pixel output & dirty gating
+        let fWin = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 460, height: 180),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let fStage = BackingAwareFlippedView(frame: NSRect(x: 0, y: 0, width: 460, height: 180))
+        fStage.wantsLayer = true
+        let fHolder = FlippedView(frame: fStage.bounds)
+        fHolder.wantsLayer = true
+        let fCanvas = FlippedView(frame: fStage.bounds.insetBy(dx: 460 * 0.12, dy: 180 * 0.10))
+        fCanvas.wantsLayer = true
+        fHolder.addSubview(fCanvas)
+        fStage.addSubview(fHolder)
+        fWin.contentView = fStage
+        fWin.orderBack(nil)
+        fStage.layoutSubtreeIfNeeded()
+
+        let fRenderer = MoonlightBloomRenderer(stage: fCanvas, showInterludeNote: false)
+        fRenderer.lensMode = true
+        fRenderer.updateLyrics(LrcDocument(provider: "NetEase", lines: wsLines))
+        var pausedSettled = false
+        for _ in 0..<240 {
+            pausedSettled = fRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 2.4, isPlaying: false)
+            if pausedSettled { break }
+        }
+        let revSettled = fRenderer.visualRevision
+        let settledStays = fRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 2.4, isPlaying: false)
+            && fRenderer.visualRevision == revSettled
+
+        let fLens = FisheyeLens(
+            targetView: fStage,
+            sourceView: fCanvas,
+            sourceHolder: fHolder,
+            sourceLayer: fRenderer.contentLayer
+        )
+        fLens.setActive(true)
+        let didRender1 = fLens.renderIfNeeded(contentRevision: fRenderer.visualRevision)
+        let passAfter1 = fLens.renderPassCount
+        let didRenderSameRev = fLens.renderIfNeeded(contentRevision: fRenderer.visualRevision)
+        let passAfterSame = fLens.renderPassCount
+
+        let expectedScale = fWin.backingScaleFactor
+        let filteredSublayer = fStage.layer?.sublayers?.last
+        let scaleMatched = abs((fStage.layer?.contentsScale ?? 0) - expectedScale) < 0.01
+            && abs((filteredSublayer?.contentsScale ?? 0) - expectedScale) < 0.01
+            && abs((filteredSublayer?.rasterizationScale ?? 0) - expectedScale) < 0.01
+            && filteredSublayer?.magnificationFilter == .trilinear
+            && filteredSublayer?.minificationFilter == .trilinear
+        let pixelWidthMatched = (fLens.lastRenderedImage?.width ?? 0) == Int(round(460.0 * Double(expectedScale)))
+            && (fLens.lastRenderedImage?.height ?? 0) == Int(round(180.0 * Double(expectedScale)))
+        var nonBlackLensPixels = 0
+        if let cg = fLens.lastRenderedImage,
+           let raw = cg.dataProvider?.data,
+           let ptr = CFDataGetBytePtr(raw) {
+            let count = CFDataGetLength(raw) / 4
+            for i in stride(from: 0, to: count, by: 4) {
+                let off = i * 4
+                if ptr[off] > 8 || ptr[off + 1] > 8 || ptr[off + 2] > 8 {
+                    nonBlackLensPixels += 1
+                }
+            }
+        }
+        fWin.close()
+        check(
+            "Fisheye Retina contentsScale/rasterizationScale == backingScaleFactor, trilinear, pixel-res & paused idle skip",
+            pausedSettled && settledStays && didRender1 && !didRenderSameRev && passAfter1 == 1 && passAfterSame == 1 && scaleMatched && pixelWidthMatched && nonBlackLensPixels > 200,
+            "pSet=\(pausedSettled) stays=\(settledStays) r1=\(didRender1) rSame=\(didRenderSameRev) scale=\(expectedScale) matched=\(scaleMatched) px=\(fLens.lastRenderedImage?.width ?? -1)x\(fLens.lastRenderedImage?.height ?? -1) nonBlack=\(nonBlackLensPixels)"
+        )
+
         print("SUMMARY: passed=\(passed) failed=\(failed)")
         exit(failed == 0 ? 0 : 1)
     }

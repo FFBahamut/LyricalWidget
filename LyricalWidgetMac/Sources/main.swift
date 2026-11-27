@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         sb.updateDisplayModeState(settings.displayMode)
         sb.updateBackgroundStyleState(settings.backgroundStyle)
         sb.updateAnimationStyleState(settings.animationStyle)
+        sb.updateWidgetFisheyeState(settings.widgetFisheyeEnabled, isMoonlight: settings.isMoonlightBloom)
         sb.updateBrowserMediaState(settings.browserMediaBehavior)
         sb.updateThemeColoredLyricsState(settings.themeColoredLyrics)
         sb.updateAutoHideState(settings.autoHideWhenPaused)
@@ -143,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         sb.onDisplayModeSelected = { [weak controller] m in controller?.setDisplayMode(m) }
         sb.onBackgroundStyleSelected = { [weak controller] bg in controller?.setBackgroundStyle(bg) }
         sb.onAnimationStyleSelected = { [weak controller] style in controller?.setAnimationStyle(style) }
+        sb.onWidgetFisheyeToggled = { [weak controller] in controller?.toggleWidgetFisheye() }
         sb.onBrowserMediaBehaviorSelected = { [weak controller] behavior in controller?.setBrowserMediaBehavior(behavior) }
         sb.onVibeMonitorSelected = { [weak controller] dev in controller?.setPreferredVibeMonitor(dev) }
         sb.onPresetSelected = { [weak controller] name in controller?.loadPreset(name) }
