@@ -306,7 +306,6 @@ enum FluidLyricWaveHelper {
             wordSizes.append((wText, sz, w))
         }
 
-        // Greedy wrap layout into rows
         let maxW = max(120.0, viewportWidth)
         var rows: [[(idx: Int, text: String, size: CGSize, model: LyricWord)]] = []
         var currentRow: [(idx: Int, text: String, size: CGSize, model: LyricWord)] = []

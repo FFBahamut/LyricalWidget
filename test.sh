@@ -17,10 +17,11 @@ SOURCE_DIRS=(
     "$PROJECT_ROOT/Services"
     "$PROJECT_ROOT/UI"
 )
+# VerifyMacPort.swift supplies the test executable's @main entry point.
 SWIFT_FILES=()
 while IFS= read -r source; do
     SWIFT_FILES+=("$source")
-done < <(find "${SOURCE_DIRS[@]}" -type f -name '*.swift' | LC_ALL=C sort)
+done < <(find "${SOURCE_DIRS[@]}" -type f -name '*.swift' ! -name main.swift | LC_ALL=C sort)
 
 if [[ ${#SWIFT_FILES[@]} -eq 0 ]]; then
     echo "No Swift source files found in the project source folders." >&2

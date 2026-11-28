@@ -15,7 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var updatePromptWindow: UpdatePromptWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Single-instance guard by bundle identifier
         if let bid = Bundle.main.bundleIdentifier {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
             let others = running.filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
@@ -25,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             }
         }
 
-        // Keep process crisp in background
+        // Keep the menu-bar app alive when it has no visible windows.
         ProcessInfo.processInfo.disableAutomaticTermination("Lyrics overlay active")
 
         settings = SettingsService.load()
@@ -50,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         statusBar.updateLockShortcutText(hotkeyService.lockShortcutDisplay)
         controller.updateLockShortcutLabel(hotkeyService.lockShortcutDisplay)
 
-        // Show Onboarding (first run or upgrading before v2.5.1 onboarding) or Quick Splash (1.6s)
+        // New users and older installs get onboarding; returning users get the splash.
         if !settings.hasCompletedOnboarding {
             let returningUser = settings.hasSeenWelcome
             controller.setOnboardingActive(true)
@@ -105,7 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             isAudioReactiveEnabled: settings.audioReactiveGlow
         )
 
-        // Non-blocking background update check 5s after launch
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             let res = await UpdateService.checkForUpdate()

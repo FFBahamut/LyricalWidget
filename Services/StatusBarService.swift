@@ -1,6 +1,6 @@
 import AppKit
 
-/// Native macOS Menu Bar StatusItem & Context Menu matching TrayIconService.cs (v2.5.0).
+/// Menu bar controls, app actions, and support links.
 final class StatusBarService: NSObject {
     private let statusItem: NSStatusItem
     private let menu = NSMenu()

@@ -1,8 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// Compact first-launch guide adapted from v2.5.1 OnboardingWindow.
-/// Either action button marks `completed = true`; closing via Esc leaves it uncompleted for next launch.
+/// First-launch guide. Pressing Escape leaves onboarding incomplete so it appears again next launch.
 final class OnboardingWindow: NSWindow {
     private var isClosingWindow = false
     private(set) var completed = false

@@ -59,7 +59,7 @@ final class TrackInfo: @unchecked Sendable {
     }
 }
 
-/// Native macOS Media Session Service supporting Spotify, Apple Music, and Web Browsers (Chrome, Brave, Safari, Edge, Arc).
+/// Reads track metadata and playback state from media apps and supported browsers.
 final class MacMediaService: @unchecked Sendable {
     private static let browserBundleIds: Set<String> = [
         "com.google.Chrome",
