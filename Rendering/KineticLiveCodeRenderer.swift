@@ -3,9 +3,7 @@ import CoreGraphics
 import CoreImage
 import QuartzCore
 
-/// Renders the LiveCode fullscreen kinetic typography preset:
-/// a multiplayer Live-Share IDE visualizer with virtual editor coordinates,
-/// syntax-highlighted lyric code tokens, token chips, keyword doodles, and camera parallax.
+/// Renders lyrics as syntax-highlighted code in a parallax IDE-style view.
 final class KineticLiveCodeRenderer {
     private static let monoFontNames = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco"]
 
@@ -151,7 +149,6 @@ final class KineticLiveCodeRenderer {
         artistTextLayer.string = artistTag
         artistPillLayer.addSublayer(artistTextLayer)
 
-        // Find overview pill shown when zoomed out in instrumental gaps
         findPill.wantsLayer = true
         findPill.alphaValue = 0.0
         findPill.layer?.backgroundColor = NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 0.90).cgColor
