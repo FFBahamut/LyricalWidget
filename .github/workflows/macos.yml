@@ -30,7 +30,7 @@ jobs:
             exit "$result"
           fi
       - name: Build app bundle
-        if: steps.checkout.outcome == 'success'
+        if: always() && steps.checkout.outcome == 'success'
         shell: bash
         run: |
           log="$RUNNER_TEMP/build.log"

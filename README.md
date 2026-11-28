@@ -54,7 +54,7 @@ LyricalWidget/
 | Resources | `Resources/Info.plist`, `Resources/AppIcon.icns`, `Resources/app_icon.png`, `Resources/tray_icon.png` | Bundle configuration and app/menu-bar artwork |
 | Tests | `Tests/VerifyMacPort.swift` | Existing macOS behavior and rendering regression checks |
 
-The verification checks currently live in one larger file; `test.sh` keeps the run command short and automatically compiles every Swift file in the root source folders. See [improvement ideas](docs/IMPROVEMENTS.md) for possible next steps, including splitting that suite into focused test groups.
+The verification checks currently live in one larger file; `test.sh` compiles the app’s supporting Swift files without `App/main.swift`, since the test runner provides its own entry point. See [improvement ideas](docs/IMPROVEMENTS.md) for possible next steps, including splitting that suite into focused test groups.
 
 ---
 
@@ -105,7 +105,7 @@ Run the regression checks independently of the app-bundle build:
 bash test.sh
 ```
 
-The script compiles all Swift files in the root source folders with the macOS frameworks the app uses, runs `Tests/VerifyMacPort.swift`, and removes its temporary executable when finished. It requires macOS and Xcode Command Line Tools.
+The script compiles the supporting Swift files (excluding the app’s `@main` entry point), runs `Tests/VerifyMacPort.swift`, and removes its temporary executable when finished. It requires macOS and Xcode Command Line Tools.
 
 Debug sync HUD:
 ```bash
