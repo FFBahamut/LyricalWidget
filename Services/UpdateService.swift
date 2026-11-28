@@ -26,40 +26,40 @@ enum UpdateService {
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else {
+            guard let httpResponse = resp as? HTTPURLResponse else {
                 return UpdateCheckResult(update: nil, isUpToDate: false, errorMessage: "Invalid HTTP response")
             }
-            guard (200..<300).contains(http.statusCode) else {
-                return UpdateCheckResult(update: nil, isUpToDate: false, errorMessage: "GitHub API returned \(http.statusCode)")
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                return UpdateCheckResult(update: nil, isUpToDate: false, errorMessage: "GitHub API returned \(httpResponse.statusCode)")
             }
 
-            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            guard let release = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 return UpdateCheckResult(update: nil, isUpToDate: false, errorMessage: "Malformed release JSON")
             }
 
-            let tagName = obj["tag_name"] as? String ?? ""
-            let htmlUrl = obj["html_url"] as? String ?? AppVersionInfo.repositoryUrl
-            let body = obj["body"] as? String ?? ""
+            let tagName = release["tag_name"] as? String ?? ""
+            let htmlUrl = release["html_url"] as? String ?? AppVersionInfo.repositoryUrl
+            let body = release["body"] as? String ?? ""
 
-            guard let remoteComps = parseCleanVersion(tagName) else {
+            guard let releaseVersion = parseCleanVersion(tagName) else {
                 return UpdateCheckResult(update: nil, isUpToDate: false, errorMessage: "Could not parse release tag: \(tagName)")
             }
-            let currentComps = parseCleanVersion(AppVersionInfo.version) ?? [2, 5, 0]
+            let installedVersion = parseCleanVersion(AppVersionInfo.version) ?? [2, 5, 0]
 
-            if compareVersions(remoteComps, currentComps) <= 0 {
+            if compareVersions(releaseVersion, installedVersion) <= 0 {
                 return UpdateCheckResult(update: nil, isUpToDate: true, errorMessage: nil)
             }
 
             var downloadUrl = ""
             var assetName = ""
-            if let assets = obj["assets"] as? [[String: Any]] {
+            if let assets = release["assets"] as? [[String: Any]] {
                 for asset in assets {
-                    let name = asset["name"] as? String ?? ""
-                    let dUrl = asset["browser_download_url"] as? String ?? ""
-                    if (name.lowercased().hasSuffix(".dmg") || name.lowercased().hasSuffix(".zip")) &&
-                        name.lowercased().contains("mac") {
-                        downloadUrl = dUrl
-                        assetName = name
+                    let candidateName = asset["name"] as? String ?? ""
+                    let candidateURL = asset["browser_download_url"] as? String ?? ""
+                    if (candidateName.lowercased().hasSuffix(".dmg") || candidateName.lowercased().hasSuffix(".zip")) &&
+                        candidateName.lowercased().contains("mac") {
+                        downloadUrl = candidateURL
+                        assetName = candidateName
                         break
                     }
                 }
@@ -67,7 +67,7 @@ enum UpdateService {
 
             let info = UpdateInfo(
                 tagName: tagName,
-                remoteVersion: remoteComps.map(String.init).joined(separator: "."),
+                remoteVersion: releaseVersion.map(String.init).joined(separator: "."),
                 htmlUrl: htmlUrl,
                 body: body,
                 downloadUrl: downloadUrl,
@@ -79,24 +79,24 @@ enum UpdateService {
         }
     }
 
-    static func parseCleanVersion(_ raw: String) -> [Int]? {
-        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.hasPrefix("v") || clean.hasPrefix("V") {
-            clean.removeFirst()
+    static func parseCleanVersion(_ versionTag: String) -> [Int]? {
+        var version = versionTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        if version.hasPrefix("v") || version.hasPrefix("V") {
+            version.removeFirst()
         }
-        if let idx = clean.firstIndex(where: { "·+- ".contains($0) }) {
-            clean = String(clean[..<idx]).trimmingCharacters(in: .whitespaces)
+        if let idx = version.firstIndex(where: { "·+- ".contains($0) }) {
+            version = String(version[..<idx]).trimmingCharacters(in: .whitespaces)
         }
-        let parts = clean.split(separator: ".").compactMap { Int($0) }
-        return parts.count >= 2 ? parts : nil
+        let components = version.split(separator: ".").compactMap { Int($0) }
+        return components.count >= 2 ? components : nil
     }
 
-    private static func compareVersions(_ a: [Int], _ b: [Int]) -> Int {
-        let maxCount = max(a.count, b.count)
+    private static func compareVersions(_ remote: [Int], _ installed: [Int]) -> Int {
+        let maxCount = max(remote.count, installed.count)
         for i in 0..<maxCount {
-            let av = i < a.count ? a[i] : 0
-            let bv = i < b.count ? b[i] : 0
-            if av != bv { return av < bv ? -1 : 1 }
+            let remotePart = i < remote.count ? remote[i] : 0
+            let installedPart = i < installed.count ? installed[i] : 0
+            if remotePart != installedPart { return remotePart < installedPart ? -1 : 1 }
         }
         return 0
     }

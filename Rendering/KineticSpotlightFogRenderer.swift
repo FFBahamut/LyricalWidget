@@ -3,9 +3,7 @@ import CoreGraphics
 import CoreImage
 import QuartzCore
 
-/// Renders the SpotlightFog fullscreen kinetic typography preset:
-/// continuous vertical conveyor belt lyrics with velocity stretch and smear over a dual-mode
-/// (swirling album fluid or razor-sharp 1200x1200 artwork) frosted fog backdrop.
+/// Renders vertically scrolling lyrics over a blurred album-art backdrop.
 final class KineticSpotlightFogRenderer {
     private static let poolSize = 5
     private static let sharedCiContext = CIContext(options: [.useSoftwareRenderer: false])

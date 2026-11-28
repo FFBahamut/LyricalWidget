@@ -2,7 +2,7 @@ import AppKit
 import CoreImage
 import QuartzCore
 
-/// NSView subclass that notifies when AppKit updates backing properties (display changes / DPI moves).
+/// Notifies the lens when the view moves between screens or changes backing scale.
 class BackingAwareFlippedView: FlippedView {
     var onBackingPropertiesChanged: (() -> Void)?
 
@@ -17,10 +17,8 @@ class BackingAwareFlippedView: FlippedView {
     }
 }
 
-/// GPU-accelerated barrel fisheye lens (`CIBumpDistortion`, strength 0.44).
-/// - Supports live CoreAnimation `layer.filters` mode (`init(targetView:)`) for Fullscreen Vibe Mode,
-///   and pixel-resolution clamped CoreImage surface mode (`init(targetView:sourceView:sourceHolder:)`)
-///   for the desktop widget so Retina `2.0x` outputs stay crisp and re-render only on visual changes.
+/// Applies a Core Image fisheye lens, using a live layer filter for Vibe Mode and a
+/// pixel-resolution render for the desktop widget.
 final class FisheyeLens {
     /// Barrel strength matching upstream `FisheyeLens.Strength`.
     static let strength: Double = 0.44
@@ -281,8 +279,7 @@ final class FisheyeLens {
         layer.setValue(NSNumber(value: Self.strength), forKeyPath: "filters.LyricalFisheyeBump.inputScale")
     }
 
-    /// Re-renders pixel-resolution `CIBumpDistortion` output only when `revision`, widget pixel size,
-    /// backing scale, or inset canvas frame changed.
+    /// Renders again only when the content revision or backing geometry changes.
     @discardableResult
     func renderIfNeeded(contentRevision: UInt64, force: Bool = false) -> Bool {
         guard isActive, usesPixelSurfaceMode,
@@ -390,8 +387,7 @@ final class FisheyeLens {
         )
     }
 
-    /// Renders `sourceLayer` into a pixel-resolution `CGContext`, clamps extent edges via `clampedToExtent()`,
-    /// runs `CIBumpDistortion` at pixel coordinates, and crops back cleanly so corners never smear or tear.
+    /// Applies `CIBumpDistortion` at backing resolution and crops the clamped result to the view bounds.
     static func renderDistortedCGImage(
         sourceLayer: CALayer,
         stagePixelWidth pxW: Int,

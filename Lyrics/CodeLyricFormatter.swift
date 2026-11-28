@@ -29,7 +29,7 @@ struct FormattedCodeLine {
     let fullText: String
 }
 
-/// Procedurally formats synced lyric lines into syntax-highlighted JS/Swift style code tokens.
+/// Turns synced lyric lines into syntax-highlighted JavaScript- and Swift-style tokens.
 enum CodeLyricFormatter {
     private static let maxLineLength = 40
 

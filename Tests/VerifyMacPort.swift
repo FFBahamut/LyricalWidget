@@ -16,14 +16,14 @@ struct VerifyMacPort {
             }
         }
 
-        // 1. MetadataCleaner
+        // MetadataCleaner
         check("MetadataCleaner.cleanTitle feat", MetadataCleaner.cleanTitle("Blinding Lights (feat. Someone)") == "Blinding Lights")
         check("MetadataCleaner.cleanTitle remaster", MetadataCleaner.cleanTitle("Bohemian Rhapsody - Remastered 2011") == "Bohemian Rhapsody")
         check("MetadataCleaner.cleanTitle video", MetadataCleaner.cleanTitle("Stay [Official Music Video] (4K)") == "Stay")
         check("MetadataCleaner.cleanArtist topic", MetadataCleaner.cleanArtist("The Weeknd - Topic") == "The Weeknd")
         check("MetadataCleaner.cleanArtist multi", MetadataCleaner.cleanArtist("Daft Punk, Pharrell Williams") == "Daft Punk")
 
-        // 2. LrcParser
+        // LrcParser
         let lrcSample = """
         [ti:Sample]
         [00:12.50]First line here
@@ -39,7 +39,7 @@ struct VerifyMacPort {
         check("LrcParser order 3", abs(lines[3].timestamp - 45.00) < 0.01 && lines[3].text == "Repeated chorus")
         check("LrcParser duration clamp", lines[2].duration == 10.0, "got \(lines[2].duration)")
 
-        // 3. SpringDamper
+        // SpringDamper
         var pos = 0.0
         var vel = 0.0
         var settled = false
@@ -49,7 +49,7 @@ struct VerifyMacPort {
         }
         check("SpringDamper converges", settled && abs(pos - 100.0) < 0.1, "pos=\(pos)")
 
-        // 4. ColorExtractor (Chromatic, Monochrome, Baked Ambient Backdrop)
+        // ColorExtractor (Chromatic, Monochrome, Baked Ambient Backdrop)
         let colorImg = NSImage(size: NSSize(width: 64, height: 64))
         colorImg.lockFocus()
         NSColor(srgbRed: 0.92, green: 0.24, blue: 0.45, alpha: 1.0).setFill()
@@ -77,7 +77,7 @@ struct VerifyMacPort {
         let baked = ColorExtractor.bakeAmbientBackdrop(from: colorImg)
         check("ColorExtractor baked backdrop", baked != nil && baked!.size == NSSize(width: 48, height: 48))
 
-        // 5. FluidLyricWaveHelper layout & word wave
+        // FluidLyricWaveHelper layout & word wave
         let sampleLine = LyricLine(timestamp: 1.0, text: "Shine bright like a diamond", duration: 3.0)
         let visual = FluidLyricWaveHelper.buildLineVisual(
             line: sampleLine,
@@ -93,7 +93,7 @@ struct VerifyMacPort {
         _ = FluidLyricWaveHelper.updateWordWave(line: visual, effectivePos: 2.0, dt: 1.0 / 60.0, isGamingMode: false)
         check("FluidLyricWaveHelper gradient progressed", visual.words[0].lastProgress > 0.0)
 
-        // 6. KineticLayoutDirector (Editorial + Poster)
+        // KineticLayoutDirector (Editorial + Poster)
         let director = KineticLayoutDirector()
         let edPhrase = director.createPhrase(
             line: sampleLine,
@@ -120,27 +120,27 @@ struct VerifyMacPort {
             check("Kinetic Poster phrase \(idx)", pPhrase.isPosterMode && !pPhrase.words.isEmpty && pPhrase.visualSize.width > 0)
         }
 
-        // 7. AppSettings roundtrip & sanitization
+        // AppSettings roundtrip & sanitization
         let s = AppSettings()
         s.fontSize = 999
         s.fpsCap = 120
         s.sanitize()
         check("AppSettings sanitize", s.fontSize == 22.0 && s.fpsCap == 60)
 
-        // 8. CleanWebMetadata
+        // CleanWebMetadata
         let (wt, wa) = MacMediaService.cleanWebMetadata(rawTitle: "Starboy - The Weeknd - YouTube Music", rawArtist: "", appId: "com.google.Chrome", url: "https://music.youtube.com/watch?v=123")
         check("MacMediaService cleanWebMetadata", wt == "The Weeknd" || wa == "The Weeknd", "t=\(wt) a=\(wa)")
 
-        // 9. Poisoned gibberish check
+        // Poisoned gibberish check
         check("LyricsWaterfallService poison check", LyricsWaterfallService.isPoisonedGibberish("hello wob gopini den world") && !LyricsWaterfallService.isPoisonedGibberish("Hello from the other side"))
 
-        // 10. v2.5.0 MetadataCleaner (YouTube & Browser parsing + namesMatch)
+        // v2.5.0 MetadataCleaner (YouTube & Browser parsing + namesMatch)
         check("MetadataCleaner cleanYouTubeTitle", MetadataCleaner.cleanYouTubeTitle("Midnight City (Official Video)") == "Midnight City")
         let ytCandidates = MetadataCleaner.parseBrowserMedia(rawTitle: "The Weeknd - Blinding Lights (Official Audio) - YouTube", rawChannel: "TheWeekndVEVO")
         check("MetadataCleaner parseBrowserMedia candidates", !ytCandidates.isEmpty && ytCandidates.contains { MetadataCleaner.namesMatch($0.title, "Blinding Lights") })
         check("MetadataCleaner namesMatch", MetadataCleaner.namesMatch("The Weeknd", "Weeknd") && !MetadataCleaner.namesMatch("Daft Punk", "Nirvana"))
 
-        // 11. v2.5.0 AppSettings normalization & album art clamp
+        // v2.5.0 AppSettings normalization & album art clamp
         s.widgetAlbumArtSize = 999
         s.animationStyle = "moonlight"
         s.fullscreenKineticPreset = "unknown"
@@ -150,7 +150,7 @@ struct VerifyMacPort {
         check("AppSettings normalizeAnimationStyle", AppSettings.normalizeAnimationStyle("moonlight bloom") == AppSettings.moonlightBloomStyle)
         check("AppSettings normalizeKineticPreset fallback", AppSettings.normalizeKineticPreset("invalid") == "MoonlightBloom")
 
-        // 12. v2.5.0 CodeLyricFormatter
+        // v2.5.0 CodeLyricFormatter
         let codeTrack = TrackInfo()
         codeTrack.title = "Viva La Vida"
         codeTrack.artist = "Coldplay"
@@ -160,7 +160,7 @@ struct VerifyMacPort {
         let codeLines = CodeLyricFormatter.formatLyrics(lines: [LyricLine(timestamp: 1.0, text: "I used to rule the world and never lie", duration: 4.0)], track: codeTrack)
         check("CodeLyricFormatter header + tokens", codeLines.count >= 2 && codeLines[0].isHeaderComment && !codeLines[1].tokens.isEmpty)
 
-        // 13. v2.5.0 ReleaseNotesService markdown parsing
+        // v2.5.0 ReleaseNotesService markdown parsing
         let mockRelease = """
         {
           "tag_name": "v2.5.0",
@@ -172,7 +172,7 @@ struct VerifyMacPort {
         let mismatchNotes = ReleaseNotesService.fromReleaseJson(#"{"tag_name":"v1.0.0","body":"old"}"#, version: "2.5.0")
         check("ReleaseNotesService fallback on version mismatch", mismatchNotes.count == ReleaseNotesService.fallback.count)
 
-        // 14. v2.5.0 MoonlightBloomRenderer + FisheyeLens
+        // v2.5.0 MoonlightBloomRenderer + FisheyeLens
         let stage = FlippedView(frame: CGRect(x: 0, y: 0, width: 640, height: 220))
         let moonlight = MoonlightBloomRenderer(stage: stage, showInterludeNote: true)
         moonlight.updateLyrics(LrcDocument(lines: [sampleLine]))
@@ -185,11 +185,11 @@ struct VerifyMacPort {
         check("MoonlightBloomRenderer + FisheyeLens", Double(mapped.x) > 0.5 && lens.isActive)
         lens.setActive(false)
 
-        // 15. MonitorService
+        // MonitorService
         let monitors = MonitorService.getMonitors()
         check("MonitorService getMonitors", !monitors.isEmpty)
 
-        // 16. KineticPhraseVisual & KineticLayoutDirector anchor-safe transform regression
+        // KineticPhraseVisual & KineticLayoutDirector anchor-safe transform regression
         let dir = KineticLayoutDirector()
         let kineticVP = CGSize(width: 1280, height: 720)
         for preset in ["Editorial", "Poster"] {
@@ -210,7 +210,7 @@ struct VerifyMacPort {
             check("Kinetic \(preset) CALayer container transform", centeredOk, "pos=\(layer.position) anchor=\(phrase.worldAnchor)")
         }
 
-        // 17. KineticLiveCodeRenderer CALayer hierarchy & population regression
+        // KineticLiveCodeRenderer CALayer hierarchy & population regression
         let lcHost = FlippedView(frame: CGRect(x: 0, y: 0, width: 800, height: 400))
         let liveCode = KineticLiveCodeRenderer(hostView: lcHost)
         liveCode.setVisible(true)
@@ -226,7 +226,7 @@ struct VerifyMacPort {
         }
         check("LiveCode attaches pure CALayer text layers", containsTextLayer(in: lcHost) && lcHost.wantsLayer)
 
-        // 18. KineticSpotlightFogRenderer hostView layer initialization
+        // KineticSpotlightFogRenderer hostView layer initialization
         let sfHost = FlippedView(frame: CGRect(x: 0, y: 0, width: 800, height: 400))
         let spotlight = KineticSpotlightFogRenderer(hostView: sfHost)
         spotlight.setVisible(true)
@@ -234,11 +234,11 @@ struct VerifyMacPort {
         spotlight.updateLyrics(LrcDocument(lines: [sampleLine]))
         check("SpotlightFog initializes host layer safely", sfHost.wantsLayer && sfHost.layer != nil && !sfHost.subviews.isEmpty)
 
-        // 19. Browser title-only candidate fallback (YouTube Music tab without channel)
+        // Browser title-only candidate fallback (YouTube Music tab without channel)
         let ytMusicCandidates = MetadataCleaner.parseBrowserMedia(rawTitle: "Blinding Lights - YouTube Music", rawChannel: "")
         check("Browser title-only candidate kept", !ytMusicCandidates.isEmpty && ytMusicCandidates.contains { $0.title == "Blinding Lights" && $0.artist.isEmpty })
 
-        // 20. FluidLyricEngine zero-overlap word frames and anchor-safe container transform
+        // FluidLyricEngine zero-overlap word frames and anchor-safe container transform
         let overlapLine = LyricLine(timestamp: 1.0, text: "I tried some other drugs same without you don't", duration: 4.0)
         let lineVisual = FluidLyricWaveHelper.buildLineVisual(
             line: overlapLine,
@@ -272,7 +272,7 @@ struct VerifyMacPort {
             "words=\(lineVisual.words.count)"
         )
 
-        // 21. High-frequency SpringDamper stability at 30fps (dt=0.033)
+        // High-frequency SpringDamper stability at 30fps (dt=0.033)
         let fastSpring = SpringDamper(frequencyHz: 5.5, dampingRatio: 0.82)
         var sp = 0.0, sv = 0.0
         for _ in 0..<60 {
@@ -280,7 +280,7 @@ struct VerifyMacPort {
         }
         check("High-frequency SpringDamper converges cleanly at 30fps", sp.isFinite && abs(sp - 500.0) < 1.0, "pos=\(sp)")
 
-        // 22. FullscreenVibeWindow controls, .miniaturizable in fullscreen, zoom & accessibility
+        // FullscreenVibeWindow controls, .miniaturizable in fullscreen, zoom & accessibility
         let vibeWin = FullscreenVibeWindow(
             mediaService: MacMediaService(),
             lyricsService: LyricsWaterfallService(),
@@ -306,7 +306,7 @@ struct VerifyMacPort {
             "fsMini=\(fsHasMini) zoomed=\(zoomedFrame) screens=\(NSScreen.screens.count)"
         )
 
-        // 23. Exercise real WindowControlButton hitTest + action dispatch (not obstructed by windowHairline)
+        // Exercise real WindowControlButton hitTest + action dispatch (not obstructed by windowHairline)
         func findControlButtons(in view: NSView) -> [WindowControlButton] {
             var list: [WindowControlButton] = []
             if let b = view as? WindowControlButton { list.append(b) }
@@ -338,7 +338,7 @@ struct VerifyMacPort {
             "hitAll=\(hitAllControls) zoom=\(maxDidZoom) fs=\(fsDidEnter) closed=\(closedByBtn)"
         )
 
-        // 24. Monotonic playback clock extrapolation & pause/duration bounds
+        // Monotonic playback clock extrapolation & pause/duration bounds
         let pPlay = MacMediaService.extrapolatePosition(basePosition: 10.0, elapsedSec: 0.35, playbackRate: 1.0, duration: 180.0, isPlaying: true)
         let pPause = MacMediaService.extrapolatePosition(basePosition: 10.35, elapsedSec: 4.0, playbackRate: 1.0, duration: 180.0, isPlaying: false)
         let pCap = MacMediaService.extrapolatePosition(basePosition: 179.0, elapsedSec: 5.0, playbackRate: 1.0, duration: 180.0, isPlaying: true)
@@ -348,8 +348,7 @@ struct VerifyMacPort {
             "play=\(pPlay) pause=\(pPause) cap=\(pCap)"
         )
 
-        // 25. Deterministic Moonlight Bloom timeline simulation:
-        // play (estimated) -> late word-sync upgrade (in-place swap, zero reset) -> pause/resume -> jitter smooth -> backward seek (<800ms) -> backward line seek -> forward seek -> interlude
+        // Cover late word-sync, pause/resume, clock jitter, seeks, and lyric gaps.
         let mbStage = FlippedView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
         let mbSync = MoonlightBloomRenderer(stage: mbStage, showInterludeNote: false)
         let estLines = [
@@ -375,12 +374,12 @@ struct VerifyMacPort {
         ]
         mbSync.updateLyrics(LrcDocument(provider: "LRCLIB", lines: estLines))
 
-        // Play through line 0 in estimated mode
+        // Start with estimated line timing.
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 1.05, isPlaying: true)
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.35, isPlaying: true)
         let estOk = mbSync.debugActiveLineIndex == 0 && !mbSync.debugIsWordSyncedActive
 
-        // Late word-sync upgrade arrives mid-line (must preserve line 0, position, and phrase generation without replay)
+        // A late word-sync result should update the current phrase without restarting it.
         let genBeforeUpgrade = mbSync.debugPhraseGeneration
         mbSync.updateLyrics(LrcDocument(provider: "NetEase", lines: wsLines), preserveActivePhrase: true)
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.37, isPlaying: true)
@@ -389,7 +388,7 @@ struct VerifyMacPort {
             && mbSync.debugIsWordSyncedActive
             && mbSync.debugActiveWordText == "some"
 
-        // Pause freezes word count & position, resume advances seamlessly
+        // Pausing freezes timing; playback resumes from the same position.
         let revealedAtPause = mbSync.debugRevealedWordCount
         for _ in 0..<8 {
             _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 2.37, isPlaying: false)
@@ -398,18 +397,18 @@ struct VerifyMacPort {
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 3.05, isPlaying: true)
         let resumeWordOk = mbSync.debugActiveWordText == "drugs"
 
-        // Advance to line 1 (5.80s), verify small jitter (-80ms) is smoothed while playing, then real backward seek (-500ms) updates line/words
+        // Ignore small clock jitter, but follow a real backward seek.
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 4.55, isPlaying: true)
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.80, isPlaying: true)
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.72, isPlaying: true)
         let jitterSmoothed = abs(mbSync.debugLastPosMs - 5800.0) < 0.1
-        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.20, isPlaying: true) // -600ms real backward seek (<800ms old clamp!)
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 5.20, isPlaying: true) // A real backward seek within the former clamp window.
         let backWithinLineOk = abs(mbSync.debugLastPosMs - 5200.0) < 0.1 && mbSync.debugActiveLineIndex == 1 && mbSync.debugActiveWordText == "same"
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 1.60, isPlaying: true) // backward seek across lines
         let backLineOk = mbSync.debugActiveLineIndex == 0 && mbSync.debugActiveWordText == "tried"
-        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 8.20, isPlaying: true) // forward seek to line 2
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 8.20, isPlaying: true)
         let fwdLineOk = mbSync.debugActiveLineIndex == 2
-        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 16.50, isPlaying: true) // interlude gap before line 3
+        _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 16.50, isPlaying: true)
         let interludeOk = mbSync.debugActiveLineIndex == -1
         let settingsPreserved = AppSettings().syncOffsetMs == 150 && abs(AppSettings().moonlightWordLeadMs - 60.0) < 0.1
         check(
@@ -418,7 +417,7 @@ struct VerifyMacPort {
             "est=\(estOk) swap=\(swapOk) pause=\(pauseOk) res=\(resumeWordOk) jit=\(jitterSmoothed) bwIn=\(backWithinLineOk) bwL=\(backLineOk) fwL=\(fwdLineOk) gap=\(interludeOk)"
         )
 
-        // 26. v2.5.0 -> v2.5.1 settings migration (decodes legacy JSON preserving user offsets/bounds & initializing presets)
+        // v2.5.0 -> v2.5.1 settings migration (decodes legacy JSON preserving user offsets/bounds & initializing presets)
         let v250Json = """
         {
           "animationStyle" : "Moonlight Bloom",
@@ -477,7 +476,7 @@ struct VerifyMacPort {
             "ver=\(migrated?.settingsVersion ?? -1)"
         )
 
-        // 27. WidgetPreset & WidgetState capture, clean, apply & match (ignoring bounds)
+        // WidgetPreset & WidgetState capture, clean, apply & match (ignoring bounds)
         let presetSample = AppSettings()
         presetSample.displayMode = "LyricsOnly"
         presetSample.backgroundStyle = "Transparent"
@@ -494,7 +493,7 @@ struct VerifyMacPort {
             "count=\(cleaned.count) name=\(cleaned.first?.name ?? "") match=\(captured.state.matches(movedCopy))"
         )
 
-        // 28. MoonlightTint chromatic vs monochrome + non-resetting setTint
+        // MoonlightTint chromatic vs monochrome + non-resetting setTint
         let tintChromatic = MoonlightTint.fromPalette(pal)
         let tintMono = MoonlightTint.fromPalette(VibePalette.default())
         let genBeforeTint = mbSync.debugPhraseGeneration
@@ -506,7 +505,7 @@ struct VerifyMacPort {
             "chrom=\(tintChromatic != nil) monoNil=\(tintMono == nil) preserved=\(tintPreservedPhrase)"
         )
 
-        // 29. Gaming Mode 30 FPS cap preserves user fpsCap while clamping active rate
+        // Gaming Mode 30 FPS cap preserves user fpsCap while clamping active rate
         check(
             "AppSettings Gaming Mode 30 FPS cap + version 2.5.1",
             AppSettings.effectiveWidgetFps(fpsCap: 60, gamingMode: true) == 30
@@ -514,7 +513,7 @@ struct VerifyMacPort {
                 && AppVersionInfo.version == "2.5.1"
         )
 
-        // 30. Idle throttling cadence & minute-boundary wake logic
+        // Idle throttling cadence & minute-boundary wake logic
         let idleStopped = MainOverlayController.targetRenderCadence(
             hasSyncedLyrics: false, displayMode: "AlbumAndLyrics", isPlaying: false,
             isInIdleClockMode: true, anyClockRolling: false, fpsCap: 60, gamingMode: false
@@ -553,7 +552,7 @@ struct VerifyMacPort {
             "mid=\(delayMid) edge=\(delayEdge)"
         )
 
-        // 31. Resize hold keeps Moonlight Bloom holdLayout consistent without resetting phrase
+        // Resize hold keeps Moonlight Bloom holdLayout consistent without resetting phrase
         let genBeforeHold = mbSync.debugPhraseGeneration
         mbSync.holdLayout = true
         _ = mbSync.updateFrame(dt: 1.0 / 60.0, positionSec: 16.52, isPlaying: true)
@@ -563,7 +562,7 @@ struct VerifyMacPort {
             !mbSync.holdLayout && mbSync.debugPhraseGeneration == genBeforeHold
         )
 
-        // 32. Theme Lyrics on/off palette selection + dark cover brightness/saturation clamp + no-replay toggle
+        // Theme Lyrics on/off palette selection + dark cover brightness/saturation clamp + no-replay toggle
         let darkCoverColor = NSColor(srgbRed: 0.08, green: 0.02, blue: 0.03, alpha: 1.0) // very dark crimson cover
         let mutedGreenColor = NSColor(srgbRed: 0.16, green: 0.24, blue: 0.20, alpha: 1.0)
         let darkPalette = VibePalette(
@@ -599,7 +598,7 @@ struct VerifyMacPort {
             "clamp=\(clampOk) greyNil=\(greyTint == nil) miss=\(missingArtTint) on=\(appliedOn) off=\(appliedOff)"
         )
 
-        // 33. Fisheye Retina contentsScale == window.backingScaleFactor, trilinear filter, pixel output & dirty gating
+        // Fisheye Retina contentsScale == window.backingScaleFactor, trilinear filter, pixel output & dirty gating
         let fWin = NSWindow(
             contentRect: NSRect(x: 80, y: 80, width: 460, height: 180),
             styleMask: [.borderless],
@@ -670,7 +669,7 @@ struct VerifyMacPort {
             "pSet=\(pausedSettled) stays=\(settledStays) r1=\(didRender1) rSame=\(didRenderSameRev) scale=\(expectedScale) matched=\(scaleMatched) px=\(fLens.lastRenderedImage?.width ?? -1)x\(fLens.lastRenderedImage?.height ?? -1) nonBlack=\(nonBlackLensPixels)"
         )
 
-        // 34. Paused widget with fisheye ON performs zero lens renders over a simulated 5s idle period (and ignores spurious layout ticks)
+        // Paused widget with fisheye ON performs zero lens renders over a simulated 5s idle period (and ignores spurious layout ticks)
         fRenderer.useSupersampledGlyphs = false
         let idleWin = NSWindow(
             contentRect: NSRect(x: 90, y: 90, width: 460, height: 180),
@@ -700,7 +699,7 @@ struct VerifyMacPort {
         let initialRendered = idleLens.renderIfNeeded(contentRevision: idleRenderer.visualRevision)
         let passBeforeIdle = idleLens.renderPassCount
         var zeroRendersDuringIdle = initialRendered && passBeforeIdle == 1
-        // Simulate 300 ticks (5 seconds at 60Hz) while paused + same frame notification
+        // Repeated paused frames should not trigger extra lens renders.
         for _ in 0..<300 {
             let frameSettled = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 2.4, isPlaying: false)
             NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: idleStage)
@@ -710,7 +709,7 @@ struct VerifyMacPort {
                 break
             }
         }
-        // Also simulate held note between lines while playing: after line settles at t=11.0, sway/sparkles must not bump visualRevision
+        // Between lyric lines, animation should not invalidate the rendered frame.
         for _ in 0..<60 {
             _ = idleRenderer.updateFrame(dt: 1.0 / 60.0, positionSec: 11.0, isPlaying: true)
         }
