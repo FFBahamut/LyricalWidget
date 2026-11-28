@@ -21,10 +21,12 @@ jobs:
           else
             result=$?
             cat "$log"
+            diagnostics=$(grep -E 'error:|warning:|FAIL:|SUMMARY:' "$log" || true)
+            if [[ -z "$diagnostics" ]]; then diagnostics=$(tail -n 20 "$log"); fi
             while IFS= read -r line; do
               line=${line//'%'/'%25'}
               echo "::error title=Verification output::$line"
-            done < <(tail -n 40 "$log")
+            done <<< "$diagnostics"
             exit "$result"
           fi
       - name: Build app bundle
@@ -37,9 +39,11 @@ jobs:
           else
             result=$?
             cat "$log"
+            diagnostics=$(grep -E 'error:|warning:|FAIL:|SUMMARY:' "$log" || true)
+            if [[ -z "$diagnostics" ]]; then diagnostics=$(tail -n 20 "$log"); fi
             while IFS= read -r line; do
               line=${line//'%'/'%25'}
               echo "::error title=Build output::$line"
-            done < <(tail -n 40 "$log")
+            done <<< "$diagnostics"
             exit "$result"
           fi
