@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="LyricalWidgetMac/Resources/app_icon.png" width="84" alt="LyricalWidget macOS Icon" />
+<img src="Resources/app_icon.png" width="84" alt="LyricalWidget macOS Icon" />
 
 # LyricalWidget for macOS
 
@@ -13,6 +13,48 @@
 > **Attribution & License Notice:** This repository is an **unofficial macOS port**. The original Windows WPF app is created by **Rishabh Verma (`9headache`)** — [**Original GitHub Repository**](https://github.com/9headache/LyricalWidget) · [**Original Project Website**](https://9headache.github.io/LyricalWidget/). Both the original software and this port are shared for personal, educational, and **non-commercial use only**; see [LICENSE](LICENSE).
 
 </div>
+
+---
+
+## Repository Guide
+
+**What you download:** this repository contains the app's source code—not a prebuilt `.app` bundle—including 37 Swift source files, app resources, a build script, and a macOS verification suite. Feature folders such as `App/`, `Audio/`, `Lyrics/`, and `Rendering/` are visible directly at the repository root. The inventory below names every source file and explains what it is for, so you can inspect the project from this page without opening every folder. Build instructions are further down.
+
+```text
+LyricalWidget/
+├── App/                              # App startup, settings, version, and presets
+├── Audio/                            # System-volume and audio-reactive services
+├── Lyrics/                           # Lyrics models, parser, formatter, lookup/cache
+├── Media/                            # Player metadata, artwork, palette extraction
+├── Rendering/                        # Widget/Vibe Mode renderers and animation
+├── Services/                         # Menu bar, hotkeys, startup, updates, utilities
+├── UI/                               # AppKit windows and overlay controllers
+├── Resources/                        # Info.plist and app/menu-bar icons
+├── Tests/                            # macOS verification/regression checks
+├── docs/                             # Improvement ideas and contributor-facing notes
+├── build.sh                          # Builds and ad-hoc signs LyricalWidget.app
+├── test.sh                           # Compiles and runs the verification suite
+├── CHANGELOG.md                      # Port and release history
+├── LICENSE                           # License and use terms
+└── README.md                         # This project guide
+```
+
+### Where to look
+
+| Area | Files | What lives there |
+| --- | --- | --- |
+| App | `App/AppPaths.swift`, `App/AppSettings.swift`, `App/AppVersionInfo.swift`, `App/WidgetPreset.swift` | App data, settings, version metadata, and saved presets |
+| Audio | `Audio/AudioBeatService.swift`, `Audio/SystemVolumeService.swift` | Optional system-audio sampling and beat-reactive state |
+| Lyrics | `Lyrics/CodeLyricFormatter.swift`, `Lyrics/LrcParser.swift`, `Lyrics/LyricModels.swift`, `Lyrics/LyricsWaterfallService.swift` | Lyric data/parsing, code-style rendering input, provider lookup, and cache |
+| Media | `Media/ColorExtractor.swift`, `Media/HighResArtworkService.swift`, `Media/MacMediaService.swift` | Player metadata, high-resolution cover art, and artwork palette extraction |
+| Rendering | `Rendering/FisheyeLens.swift`, `Rendering/FluidLyricEngine.swift`, `Rendering/KineticLiveCodeRenderer.swift`, `Rendering/KineticSpotlightFogRenderer.swift`, `Rendering/MoonlightBloomRenderer.swift`, `Rendering/MoonlightTint.swift`, `Rendering/SpringDamper.swift` | Widget/Vibe Mode drawing, animation, palette tinting, and lens effects |
+| Services | `Services/HotkeyService.swift`, `Services/MetadataCleaner.swift`, `Services/MonitorService.swift`, `Services/ReleaseNotesService.swift`, `Services/StartupService.swift`, `Services/StatusBarService.swift`, `Services/UpdateService.swift` | Menu-bar behavior, shortcuts, display/startup utilities, update and release-note handling |
+| UI | `UI/AppDialogWindow.swift`, `UI/BugReportWindow.swift`, `UI/FullscreenVibeWindow.swift`, `UI/KineticController.swift`, `UI/MainOverlayWindow.swift`, `UI/OnboardingWindow.swift`, `UI/UpdatePromptWindow.swift`, `UI/WelcomeWindow.swift`, `UI/WhatsNewWindow.swift` | AppKit windows, overlay interaction, onboarding, and visualizer presentation |
+| App entry | `App/main.swift` | AppDelegate, launch flow, and service wiring |
+| Resources | `Resources/Info.plist`, `Resources/AppIcon.icns`, `Resources/app_icon.png`, `Resources/tray_icon.png` | Bundle configuration and app/menu-bar artwork |
+| Tests | `Tests/VerifyMacPort.swift` | Existing macOS behavior and rendering regression checks |
+
+The verification checks currently live in one larger file; `test.sh` keeps the run command short and automatically compiles every Swift file in the root source folders. See [improvement ideas](docs/IMPROVEMENTS.md) for possible next steps, including splitting that suite into focused test groups.
 
 ---
 
@@ -40,7 +82,7 @@
 ```bash
 git clone https://github.com/FFBahamut/LyricalWidget.git
 cd LyricalWidget
-bash LyricalWidgetMac/build.sh
+bash build.sh
 open LyricalWidget.app
 ```
 
@@ -57,14 +99,13 @@ open LyricalWidget.app
 
 ## Running the Verification Suite
 
+Run the regression checks independently of the app-bundle build:
+
 ```bash
-bash LyricalWidgetMac/build.sh
-cd LyricalWidgetMac
-swiftc -O -framework AppKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework CoreText -framework CoreAudio -framework AudioToolbox -framework Carbon -framework CryptoKit \
-  Sources/App/*.swift Sources/Services/*.swift Sources/Lyrics/*.swift Sources/Media/*.swift Sources/Audio/*.swift Sources/Rendering/*.swift Sources/UI/*.swift Tests/VerifyMacPort.swift \
-  -o /tmp/verify_mac_port
-/tmp/verify_mac_port
+bash test.sh
 ```
+
+The script compiles all Swift files in the root source folders with the macOS frameworks the app uses, runs `Tests/VerifyMacPort.swift`, and removes its temporary executable when finished. It requires macOS and Xcode Command Line Tools.
 
 Debug sync HUD:
 ```bash
